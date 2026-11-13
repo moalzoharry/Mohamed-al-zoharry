@@ -366,6 +366,50 @@ class QuranRepository(private val context: Context) {
     }
 
     /**
+     * Retrieves all ayahs belonging to a specific Uthmani Mushaf page (1..604).
+     */
+    suspend fun getPageAyahs(pageNumber: Int): List<Ayah> = withContext(Dispatchers.IO) {
+        val safePage = pageNumber.coerceIn(1, 604)
+        if (quranAyahDao.getTotalAyahsCount() < 6236) {
+            ensureDatabasePopulated()
+        }
+        val roomPage = quranAyahDao.getAyahsForPageSync(safePage)
+        if (roomPage.isNotEmpty()) {
+            return@withContext roomPage.map { it.toAyah() }
+        }
+        // Fallback scan from assets if Room is still populating
+        val fallbackList = mutableListOf<Ayah>()
+        for (sNum in 1..114) {
+            val sAyahs = getSurahAyahs(sNum)
+            val matched = sAyahs.filter { it.pageNumber == safePage }
+            if (matched.isNotEmpty()) {
+                fallbackList.addAll(matched)
+            } else if (fallbackList.isNotEmpty()) {
+                // Pages are contiguous across surahs
+                break
+            }
+        }
+        fallbackList
+    }
+
+    suspend fun getPageNumberForAyah(surahNumber: Int, ayahNumber: Int): Int = withContext(Dispatchers.IO) {
+        val dbPage = quranAyahDao.getPageForAyah(surahNumber, ayahNumber)
+        if (dbPage != null && dbPage in 1..604) return@withContext dbPage
+        val surahAyahs = getSurahAyahs(surahNumber)
+        surahAyahs.firstOrNull { it.ayahNumber == ayahNumber }?.pageNumber
+            ?: QuranStaticData.getSurah(surahNumber)?.startPage
+            ?: 1
+    }
+
+    suspend fun getSingleAyah(surahNumber: Int, ayahNumber: Int): Ayah? = withContext(Dispatchers.IO) {
+        val entity = quranAyahDao.getAyahSync(surahNumber, ayahNumber)
+        if (entity != null && !entity.textWithTashkeel.startsWith("﴿سورة")) {
+            return@withContext entity.toAyah()
+        }
+        getSurahAyahs(surahNumber).firstOrNull { it.ayahNumber == ayahNumber }
+    }
+
+    /**
      * Performs indexed fast search across Quran text and both Tafsirs using Room SQL queries.
      */
     suspend fun search(query: String, filter: SearchFilter): List<SearchResult> = withContext(Dispatchers.IO) {

@@ -358,6 +358,86 @@ fun PrayerTimesScreen(
                 }
             }
 
+            // 2.7. LOCK SCREEN PERSISTENT PRAYER BAR CARD
+            item {
+                var isLockScreenBarEnabled by remember {
+                    mutableStateOf(com.example.prayer.LockScreenPrayerManager.isEnabled(context))
+                }
+
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("lock_screen_prayer_bar_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    border = CardDefaults.outlinedCardBorder()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(CircleShape)
+                                        .background(QuranGold.copy(alpha = 0.18f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(text = "📱", fontSize = 18.sp)
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column {
+                                    Text(
+                                        text = "شريط شاشة القفل المضيء",
+                                        fontFamily = TajawalFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "يعرض الصلاة القادمة وأزرار المصحف عند قفل الهاتف",
+                                        fontFamily = TajawalFontFamily,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            androidx.compose.material3.Switch(
+                                checked = isLockScreenBarEnabled,
+                                onCheckedChange = { enabled ->
+                                    isLockScreenBarEnabled = enabled
+                                    com.example.prayer.LockScreenPrayerManager.setEnabled(context, enabled)
+                                    if (enabled) {
+                                        val lr = viewModel.lastRead.value
+                                        com.example.prayer.LockScreenPrayerManager.update(
+                                            context,
+                                            schedule,
+                                            lr?.surahNumber ?: 1,
+                                            lr?.ayahNumber ?: 1,
+                                            lr?.surahName ?: "الفاتحة"
+                                        )
+                                        Toast.makeText(context, "تم تفعيل شريط الصلاة الدائم وشاشة القفل بنجاح 🔔", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        Toast.makeText(context, "تم إيقاف شريط شاشة القفل", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                colors = androidx.compose.material3.SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = IslamicGreen
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+
             // 3. HEADER: ALL PRAYER TIMES
             item {
                 Row(

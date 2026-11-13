@@ -260,8 +260,22 @@ fun BookmarksScreen(
                                                 fontSize = 13.sp,
                                                 color = QuranGold
                                             )
+                                            val dateStr = remember(progress.timestamp) {
+                                                try {
+                                                    val sdf = SimpleDateFormat("yyyy/MM/dd - hh:mm a", Locale("ar"))
+                                                    sdf.format(Date(progress.timestamp))
+                                                } catch (_: Exception) { "" }
+                                            }
+                                            if (dateStr.isNotEmpty()) {
+                                                Text(
+                                                    text = "آخر قراءة: $dateStr",
+                                                    fontFamily = TajawalFontFamily,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                                )
+                                            }
                                             if (progress.ayahTextPreview.isNotEmpty()) {
-                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Spacer(modifier = Modifier.height(3.dp))
                                                 Text(
                                                     text = "«${progress.ayahTextPreview}»",
                                                     fontFamily = AmiriFontFamily,
@@ -274,15 +288,16 @@ fun BookmarksScreen(
                                     }
 
                                     Surface(
-                                        shape = RoundedCornerShape(10.dp),
-                                        color = MaterialTheme.colorScheme.primaryContainer
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = MaterialTheme.colorScheme.primaryContainer,
+                                        modifier = Modifier.clickable { onNavigateToAyah(progress.surahNumber, progress.ayahNumber) }
                                     ) {
                                         Text(
-                                            text = "متابعة ➔",
+                                            text = "استئناف القراءة 📖",
                                             fontFamily = TajawalFontFamily,
                                             fontWeight = FontWeight.Bold,
                                             fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.primary,
+                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
                                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                                         )
                                     }

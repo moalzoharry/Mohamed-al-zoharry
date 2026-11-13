@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/app_logo_emblem"
+        android:drawable="@drawable/ic_quran_royal_jewel"
         android:gravity="center" />
 </layer-list>

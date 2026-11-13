@@ -42,10 +42,12 @@ import kotlinx.coroutines.launch
 class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = QuranRepository(application)
+    val communityRepo = com.example.community.CommunityRepository(application)
     val audioPlayer = QuranAudioPlayer(application)
     val autoNightSensorManager = AutoNightModeSensorManager(application)
     val prayerRepository = PrayerTimesRepository(application)
 
+    val communityStats = communityRepo.statsFlow
     val settings: StateFlow<ReadingSettings> = repository.settingsFlow
     val dailyWirdReminder: StateFlow<DailyWirdReminder> = repository.dailyWirdFlow
     val periodicDhikrReminder: StateFlow<PeriodicDhikrReminder> = repository.periodicDhikrFlow
@@ -112,6 +114,9 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 scrollTargetAyah.value = ayahNum
             }
         }
+        audioPlayer.onSurahCompleted = {
+            sleepTimerManager.onSurahFinished()
+        }
 
         // Start sensor listening if light sensor automation is requested
         if (settings.value.autoNightMode == AutoNightModeOption.AUTO_LIGHT_SENSOR) {
@@ -132,6 +137,84 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
         }
+
+        // Keep lock screen persistent prayer bar updated as prayers tick
+        viewModelScope.launch {
+            prayerSchedule.collect { schedule ->
+                val lr = lastRead.value
+                val surahNum = lr?.surahNumber ?: 1
+                val ayahNum = lr?.ayahNumber ?: 1
+                val surahName = lr?.surahName ?: "الفاتحة"
+                com.example.prayer.LockScreenPrayerManager.update(
+                    application,
+                    schedule,
+                    surahNum,
+                    ayahNum,
+                    surahName
+                )
+            }
+        }
+    }
+
+    val khatmahRepository = com.example.data.repository.KhatmahRepository(application)
+    val khatmahState = khatmahRepository.khatmahState
+
+    fun toggleKhatmahJuz(juz: Int) = khatmahRepository.toggleJuz(juz)
+    fun completeCurrentKhatmah(note: String = ""): com.example.data.model.CompletedKhatmah = khatmahRepository.completeCurrentKhatmah(note)
+    fun startNewKhatmah(targetDays: Int) = khatmahRepository.startNewKhatmah(targetDays)
+    fun resetKhatmahProgress() = khatmahRepository.resetProgress()
+
+    val tasbihSoundManager = com.example.tasbih.TasbihSharedController.ensureInitialized(application)
+    val tasbihCount: StateFlow<Int> = com.example.tasbih.TasbihSharedController.count
+    val tasbihTotalCount: StateFlow<Int> = com.example.tasbih.TasbihSharedController.totalCount
+    val tasbihCycles: StateFlow<Int> = com.example.tasbih.TasbihSharedController.cycles
+    val tasbihTargetLimit: StateFlow<Int> = com.example.tasbih.TasbihSharedController.targetLimit
+    val selectedTasbihDhikr: StateFlow<String> = com.example.tasbih.TasbihSharedController.selectedDhikr
+    val isVolumeKeyTasbihEnabled: StateFlow<Boolean> = tasbihSoundManager.isVolumeKeyTasbihEnabled
+
+    val sleepTimerManager = com.example.audio.AudioSleepTimerManager().apply {
+        onTimerExpired = {
+            if (audioPlayer.playerState.value.isPlaying || audioPlayer.playerState.value.isBuffering) {
+                audioPlayer.stop()
+            }
+        }
+    }
+    val sleepTimerState = sleepTimerManager.timerState
+
+    fun incrementTasbih() {
+        com.example.tasbih.TasbihSharedController.increment(getApplication())
+    }
+
+    fun decrementTasbih() {
+        com.example.tasbih.TasbihSharedController.decrement(getApplication())
+    }
+
+    fun resetTasbih(resetTotal: Boolean = false) {
+        com.example.tasbih.TasbihSharedController.reset(getApplication(), resetTotal)
+    }
+
+    fun setTasbihTarget(target: Int) {
+        com.example.tasbih.TasbihSharedController.setTarget(getApplication(), target)
+    }
+
+    fun setTasbihDhikr(dhikr: String) {
+        com.example.tasbih.TasbihSharedController.setDhikr(getApplication(), dhikr)
+    }
+
+    fun setLockScreenTasbihEnabled(enabled: Boolean) {
+        com.example.tasbih.TasbihSharedController.setLockScreenEnabled(getApplication(), enabled)
+    }
+
+    fun startSleepTimer(minutes: Int) {
+        sleepTimerManager.startTimerMinutes(minutes)
+    }
+
+    fun setSleepTimerEndOfSurah() {
+        sleepTimerManager.setStopAtEndOfSurah()
+    }
+
+    fun cancelSleepTimer() {
+        sleepTimerManager.cancelTimer()
     }
 
     /**
@@ -374,6 +457,38 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         )
     }
 
+    suspend fun getPageAyahs(pageNumber: Int): List<Ayah> = repository.getPageAyahs(pageNumber)
+
+    suspend fun getPageNumberForAyah(surahNumber: Int, ayahNumber: Int): Int =
+        repository.getPageNumberForAyah(surahNumber, ayahNumber)
+
+    suspend fun getSingleAyah(surahNumber: Int, ayahNumber: Int): Ayah? =
+        repository.getSingleAyah(surahNumber, ayahNumber)
+
+    fun playAyahByNumbers(surahNumber: Int, ayahNumber: Int) {
+        val surahInfo = QuranStaticData.getSurah(surahNumber) ?: return
+        audioPlayer.playAyah(
+            surahNumber = surahNumber,
+            ayahNumber = ayahNumber,
+            surahName = surahInfo.nameArabic,
+            totalAyahs = surahInfo.ayahCount,
+            reciter = settings.value.selectedReciter,
+            repeatMode = settings.value.repeatMode
+        )
+    }
+
+    /**
+     * One-tap prophetic sleep recitation + automatic sleep timer.
+     * timerMinutes: -1 -> stop at end of surah, >0 -> stop after N minutes, null -> no timer
+     */
+    fun startSleepRecitation(surahNumber: Int, ayahNumber: Int = 1, timerMinutes: Int? = -1) {
+        playAyahByNumbers(surahNumber, ayahNumber)
+        when {
+            timerMinutes == -1 -> setSleepTimerEndOfSurah()
+            timerMinutes != null && timerMinutes > 0 -> startSleepTimer(timerMinutes)
+        }
+    }
+
     // ================= PRAYER TIMES & ADHAN METHODS =================
     fun selectCity(city: CityPreset) {
         prayerRepository.setCity(city)
@@ -453,5 +568,6 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         autoNightSensorManager.stopListening()
         audioPlayer.release()
         prayerRepository.adhanPlayer.release()
+        sleepTimerManager.cancelTimer()
     }
 }

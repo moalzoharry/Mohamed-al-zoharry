@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.RemoveRedEye
+import androidx.compose.material.icons.filled.School
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
@@ -73,16 +74,20 @@ import com.example.data.model.ReadingMode
 import com.example.ui.components.AudioBottomPlayer
 import com.example.ui.components.AyahItemCard
 import com.example.ui.components.BasmalahHeader
+import com.example.util.QuranSacredColorizer
+import androidx.compose.ui.text.buildAnnotatedString
 import com.example.ui.components.ContentProtectionBadge
 import com.example.ui.components.ContentProtectionWarningDialog
 import com.example.ui.components.ReadingSettingsBottomSheet
 import com.example.ui.components.ReciterSelectionBottomSheet
+import com.example.ui.components.SleepTimerSelectionDialog
 import com.example.ui.components.SurahBanner
 import com.example.ui.components.TafsirModalBottomSheet
 import com.example.ui.components.formatArabicNumber
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.QuranGold
 import com.example.ui.theme.TajawalFontFamily
+import com.example.ui.theme.toFontFamily
 import com.example.ui.viewmodel.QuranViewModel
 import kotlinx.coroutines.launch
 
@@ -93,6 +98,8 @@ fun SurahReaderScreen(
     onBack: () -> Unit,
     onNavigateToSearch: () -> Unit,
     onNavigateToDuaaKhatm: (() -> Unit)? = null,
+    onOpenMushafPages: ((Int) -> Unit)? = null,
+    onOpenHifz: ((Int) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -106,6 +113,7 @@ fun SurahReaderScreen(
     val currentSurahProgress = allReadingProgress.firstOrNull { it.surahNumber == currentSurah?.number }
     val savedStopAyah = currentSurahProgress?.ayahNumber
     val audioState by viewModel.audioPlayerState.collectAsState()
+    val sleepTimerState by viewModel.sleepTimerState.collectAsState()
     val selectedAyahForTafsir by viewModel.selectedAyahForTafsir.collectAsState()
     val scrollTargetAyah by viewModel.scrollTargetAyah.collectAsState()
 
@@ -116,6 +124,7 @@ fun SurahReaderScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showReciterSheet by remember { mutableStateOf(false) }
     var showProtectionDialog by remember { mutableStateOf(false) }
+    var showSleepTimerDialog by remember { mutableStateOf(false) }
     val settingsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val reciterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val tafsirSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -197,6 +206,37 @@ fun SurahReaderScreen(
                         )
                     }
 
+                    if (onOpenHifz != null) {
+                        IconButton(
+                            onClick = { onOpenHifz(currentSurah?.number ?: 1) },
+                            modifier = Modifier.testTag("open_hifz_mode_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.School,
+                                contentDescription = "وضع الحفظ والمراجعة لهذه السورة",
+                                tint = QuranGold
+                            )
+                        }
+                    }
+
+                    if (onOpenMushafPages != null) {
+                        IconButton(
+                            onClick = {
+                                val targetPage = ayahs.firstOrNull()?.pageNumber
+                                    ?: currentSurah?.startPage
+                                    ?: 1
+                                onOpenMushafPages(targetPage)
+                            },
+                            modifier = Modifier.testTag("open_mushaf_pages_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MenuBook,
+                                contentDescription = "فتح المصحف صفحة بصفحة (٦٠٤)",
+                                tint = QuranGold
+                            )
+                        }
+                    }
+
                     IconButton(
                         onClick = { showReciterSheet = true },
                         modifier = Modifier.testTag("reader_reciter_button")
@@ -248,7 +288,9 @@ fun SurahReaderScreen(
                 onPrevious = { viewModel.audioPlayer.previousAyah() },
                 onRepeatClick = { viewModel.cycleRepeatMode() },
                 onSelectReciterClick = { showReciterSheet = true },
-                onStop = { viewModel.audioPlayer.stop() }
+                onStop = { viewModel.audioPlayer.stop() },
+                sleepTimerState = sleepTimerState,
+                onSleepTimerClick = { showSleepTimerDialog = true }
             )
         },
         modifier = modifier.testTag("surah_reader_screen")
@@ -521,6 +563,16 @@ fun SurahReaderScreen(
             targetItemName = "المصحف الشريف والآيات الكريمة"
         )
     }
+
+    if (showSleepTimerDialog) {
+        SleepTimerSelectionDialog(
+            sleepTimerState = sleepTimerState,
+            onSelectMinutes = { mins -> viewModel.startSleepTimer(mins) },
+            onSelectEndOfSurah = { viewModel.setSleepTimerEndOfSurah() },
+            onCancelTimer = { viewModel.cancelSleepTimer() },
+            onDismiss = { showSleepTimerDialog = false }
+        )
+    }
 }
 
 @Composable
@@ -558,16 +610,27 @@ fun ContinuousMushafCard(
             )
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Concatenated verses with ornamental number glyphs
-            val textBuilder = StringBuilder()
-            ayahs.forEach { ayah ->
-                val txt = if (settings.showTashkeel) ayah.textWithTashkeel else ayah.textClean
-                textBuilder.append("$txt ﴿${formatArabicNumber(ayah.ayahNumber)}﴾ ")
+            // Concatenated verses with ornamental number glyphs and sacred colorization
+            val annotatedContinuousText = remember(ayahs, settings.showTashkeel, theme.isDark, settings.highlightSacredWords) {
+                buildAnnotatedString {
+                    ayahs.forEach { ayah ->
+                        val txt = if (settings.showTashkeel) ayah.textWithTashkeel else ayah.textClean
+                        val colorized = QuranSacredColorizer.colorizeAyahText(
+                            rawText = txt,
+                            isDark = theme.isDark,
+                            isAyah1 = ayah.ayahNumber == 1,
+                            surahNumber = ayah.surahNumber,
+                            enabled = settings.highlightSacredWords
+                        )
+                        append(colorized)
+                        append(" ﴿${formatArabicNumber(ayah.ayahNumber)}﴾ ")
+                    }
+                }
             }
 
             Text(
-                text = textBuilder.toString(),
-                fontFamily = AmiriFontFamily,
+                text = annotatedContinuousText,
+                fontFamily = settings.quranFont.toFontFamily(),
                 fontSize = settings.quranFontSize.sp,
                 lineHeight = (settings.quranFontSize * 1.9f).sp,
                 color = textColor,

@@ -149,14 +149,30 @@ object DailyWirdScheduler {
 
         val targetSurah = when (reminder.wirdGoalType) {
             WirdGoalType.SURAH_MULK -> 67
+            WirdGoalType.SURAH_WAQIAH -> 56
+            WirdGoalType.SURAH_KAHF -> 18
             else -> null
+        }
+
+        // Check if Friday / Thursday night (Kahf) or Night (Waqiah) applies
+        val calNow = Calendar.getInstance()
+        val dayOfWeek = calNow.get(Calendar.DAY_OF_WEEK)
+        val hourOfDay = calNow.get(Calendar.HOUR_OF_DAY)
+        val isFridayOrEve = (dayOfWeek == Calendar.FRIDAY) || (dayOfWeek == Calendar.THURSDAY && hourOfDay >= 18)
+        val isNight = hourOfDay >= 18 || hourOfDay <= 4
+
+        val finalTargetSurah = when {
+            isFridayOrEve && reminder.remindOnFridaySurahKahf -> 18
+            reminder.wirdGoalType == WirdGoalType.SURAH_WAQIAH -> 56
+            reminder.remindNightlySurahWaqiah && isNight -> 56
+            else -> targetSurah
         }
 
         // Deep link/intent to open app directly to the Quran reader or home
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            if (targetSurah != null) {
-                putExtra("TARGET_SURAH_NUMBER", targetSurah)
+            if (finalTargetSurah != null) {
+                putExtra("TARGET_SURAH_NUMBER", finalTargetSurah)
             }
         }
 
@@ -170,12 +186,14 @@ object DailyWirdScheduler {
         val lang = com.example.util.LocalizationManager.getSavedLanguage(context)
         val notificationId = if (isTest) TEST_NOTIFICATION_ID else NOTIFICATION_ID
 
-        // Check if Friday and Kahf reminder applies
-        val isFriday = Calendar.getInstance().get(Calendar.DAY_OF_WEEK) == Calendar.FRIDAY
         val titleText = if (isTest) {
             "🔔 اختبار منبه الورد القرآني"
+        } else if (isFridayOrEve && reminder.remindOnFridaySurahKahf) {
+            "🕌 سورة الكهف والورد المبارك (نور الجمعتين)"
+        } else if (reminder.wirdGoalType == WirdGoalType.SURAH_WAQIAH || (reminder.remindNightlySurahWaqiah && isNight)) {
+            "💎 سورة الواقعة والورد المسائي (مانعة الفقر)"
         } else {
-            com.example.util.LocalizationManager.getDailyWirdTitle(lang, isFriday)
+            com.example.util.LocalizationManager.getDailyWirdTitle(lang, isFridayOrEve)
         }
 
         val goalDescription = "الهدف: ${reminder.wirdGoalType.titleArabic}"
@@ -189,6 +207,12 @@ object DailyWirdScheduler {
             append(bodyText)
             append("\n\n")
             append("🎯 $goalDescription")
+            if (reminder.remindNightlySurahWaqiah && (isNight || reminder.wirdGoalType == WirdGoalType.SURAH_WAQIAH)) {
+                append("\n💎 سورة الواقعة مانعة الفقر: قال ﷺ: «مَنْ قَرَأَ سُورَةَ الْوَاقِعَةِ كُلَّ لَيْلَةٍ لَمْ تُصِبْهُ فَاقَةٌ أَبَدًا»")
+            }
+            if (isFridayOrEve && reminder.remindOnFridaySurahKahf) {
+                append("\n🕌 فضل سورة الكهف: قال ﷺ: «مَنْ قَرَأَ سُورَةَ الْكَهْفِ فِي يَوْمِ الْجُمُعَةِ أَضَاءَ لَهُ مِنَ النُّورِ مَا بَيْنَ الْجُمُعَتَيْنِ»")
+            }
             append("\n✨ {أَلَا بِذِكْرِ اللَّهِ تَطْمَئِنُّ الْقُلُوبُ}")
         }
 

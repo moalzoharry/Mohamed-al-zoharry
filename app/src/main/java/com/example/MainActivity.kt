@@ -44,6 +44,16 @@ import com.example.ui.screens.SurahReaderScreen
 import com.example.ui.screens.TasbihScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.IslamicHeritageScreen
+import com.example.ui.screens.QuranVirtuesEncyclopediaScreen
+import com.example.ui.screens.IslamicGreetingCardsScreen
+import com.example.ui.screens.KhatmahTrackerScreen
+import com.example.ui.screens.WaqfDedicationScreen
+import com.example.ui.screens.MushafPageReaderScreen
+import com.example.ui.screens.SunnahRawatibScreen
+import com.example.ui.screens.SleepCompanionScreen
+import com.example.ui.screens.HifzMemorizationScreen
+import com.example.ui.screens.ZakatCalculatorScreen
+import com.example.ui.components.IslamicOccasionsSettingsSheet
 import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.HijriCalendarScreen
 import com.example.ui.components.DonationSadaqahSheet
@@ -60,6 +70,8 @@ sealed interface QuranScreen {
     object Search : QuranScreen
     object Bookmarks : QuranScreen
     object DuaaKhatm : QuranScreen
+    object KhatmahTracker : QuranScreen
+    object WaqfDedication : QuranScreen
     object PrayerTimes : QuranScreen
     object Qibla : QuranScreen
     data class Adhkar(val category: AdhkarCategory = AdhkarCategory.MORNING) : QuranScreen
@@ -73,11 +85,63 @@ sealed interface QuranScreen {
     object CustomAdhans : QuranScreen
     object HijriCalendar : QuranScreen
     object IslamicHeritage : QuranScreen
+    object QuranVirtues : QuranScreen
+    object IslamicGreetingCards : QuranScreen
+    data class MushafReader(val initialPage: Int = 1) : QuranScreen
+    object SunnahRawatib : QuranScreen
+    object SleepCompanion : QuranScreen
+    data class HifzMemorization(val initialSurahNumber: Int = 78) : QuranScreen
+    object ZakatCalculator : QuranScreen
 }
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: QuranViewModel by viewModels()
+    private val pendingScreenRoute = kotlinx.coroutines.flow.MutableStateFlow<QuranScreen?>(null)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        when (intent.action) {
+            com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_READER -> {
+                val surah = intent.getIntExtra(com.example.prayer.LockScreenPrayerManager.EXTRA_SURAH_NUM, 1)
+                val ayah = intent.getIntExtra(com.example.prayer.LockScreenPrayerManager.EXTRA_AYAH_NUM, 1)
+                viewModel.loadSurah(surah, ayah)
+                pendingScreenRoute.value = QuranScreen.Reader(surah, ayah)
+            }
+            com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_QIBLA -> {
+                pendingScreenRoute.value = QuranScreen.Qibla
+            }
+            com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_ADHKAR -> {
+                pendingScreenRoute.value = QuranScreen.Adhkar()
+            }
+            com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_KHATMAH -> {
+                pendingScreenRoute.value = QuranScreen.KhatmahTracker
+            }
+            com.example.tasbih.LockScreenTasbihManager.ACTION_OPEN_TASBIH -> {
+                pendingScreenRoute.value = QuranScreen.Tasbih
+            }
+            com.example.reminder.PostPrayerAdhkarScheduler.ACTION_OPEN_AFTER_PRAYER_ADHKAR -> {
+                pendingScreenRoute.value = QuranScreen.Adhkar(AdhkarCategory.AFTER_PRAYER)
+            }
+            com.example.reminder.PostPrayerAdhkarScheduler.ACTION_OPEN_SUNNAH_RAWATIB -> {
+                pendingScreenRoute.value = QuranScreen.SunnahRawatib
+            }
+            com.example.reminder.SleepCompanionScheduler.ACTION_OPEN_SLEEP_COMPANION -> {
+                pendingScreenRoute.value = QuranScreen.SleepCompanion
+            }
+        }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
+        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+            if (viewModel.isVolumeKeyTasbihEnabled.value) {
+                viewModel.incrementTasbih()
+                return true
+            }
+        }
+        return super.onKeyDown(keyCode, event)
+    }
 
     @OptIn(ExperimentalMaterial3Api::class)
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -86,6 +150,8 @@ class MainActivity : ComponentActivity() {
 
         // Schedule 10:00 AM and 5:00 PM Wird Alarms
         com.example.reminder.WirdCompanionScheduler.scheduleDailyWirds(this)
+        // Schedule Islamic Sunnah fasts (Mon/Thu, White days) and holy seasons
+        com.example.reminder.IslamicOccasionsScheduler.scheduleAll(this)
 
         setContent {
             val settings by viewModel.settings.collectAsState()
@@ -97,15 +163,56 @@ class MainActivity : ComponentActivity() {
             }
 
             val initialStack = remember {
-                if (intent?.action == com.example.reminder.WirdCompanionScheduler.ACTION_OPEN_WIRD) {
-                    val isEve = intent?.getBooleanExtra(com.example.reminder.WirdCompanionScheduler.EXTRA_IS_EVENING, false) ?: false
-                    listOf(QuranScreen.Home, QuranScreen.MorningEveningWird(isEve))
-                } else {
-                    listOf<QuranScreen>(QuranScreen.Splash)
+                when {
+                    intent?.action == com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_READER -> {
+                        val surah = intent?.getIntExtra(com.example.prayer.LockScreenPrayerManager.EXTRA_SURAH_NUM, 1) ?: 1
+                        val ayah = intent?.getIntExtra(com.example.prayer.LockScreenPrayerManager.EXTRA_AYAH_NUM, 1) ?: 1
+                        viewModel.loadSurah(surah, ayah)
+                        listOf(QuranScreen.Home, QuranScreen.Reader(surah, ayah))
+                    }
+                    intent?.action == com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_QIBLA -> {
+                        listOf(QuranScreen.Home, QuranScreen.Qibla)
+                    }
+                    intent?.action == com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_ADHKAR -> {
+                        listOf(QuranScreen.Home, QuranScreen.Adhkar())
+                    }
+                    intent?.action == com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_KHATMAH -> {
+                        listOf(QuranScreen.Home, QuranScreen.KhatmahTracker)
+                    }
+                    intent?.action == com.example.tasbih.LockScreenTasbihManager.ACTION_OPEN_TASBIH -> {
+                        listOf(QuranScreen.Home, QuranScreen.Tasbih)
+                    }
+                    intent?.action == com.example.reminder.PostPrayerAdhkarScheduler.ACTION_OPEN_AFTER_PRAYER_ADHKAR -> {
+                        listOf(QuranScreen.Home, QuranScreen.Adhkar(AdhkarCategory.AFTER_PRAYER))
+                    }
+                    intent?.action == com.example.reminder.PostPrayerAdhkarScheduler.ACTION_OPEN_SUNNAH_RAWATIB -> {
+                        listOf(QuranScreen.Home, QuranScreen.SunnahRawatib)
+                    }
+                    intent?.action == com.example.reminder.SleepCompanionScheduler.ACTION_OPEN_SLEEP_COMPANION -> {
+                        listOf(QuranScreen.Home, QuranScreen.SleepCompanion)
+                    }
+                    intent?.action == com.example.reminder.WirdCompanionScheduler.ACTION_OPEN_WIRD -> {
+                        val isEve = intent?.getBooleanExtra(com.example.reminder.WirdCompanionScheduler.EXTRA_IS_EVENING, false) ?: false
+                        listOf(QuranScreen.Home, QuranScreen.MorningEveningWird(isEve))
+                    }
+                    intent?.hasExtra("OPEN_ISLAMIC_OCCASION") == true -> {
+                        listOf(QuranScreen.Home, QuranScreen.IslamicGreetingCards)
+                    }
+                    else -> {
+                        listOf<QuranScreen>(QuranScreen.Splash)
+                    }
                 }
             }
             var screenStack by remember { mutableStateOf(initialStack) }
             val currentScreen = screenStack.lastOrNull() ?: QuranScreen.Home
+
+            val pendingRoute by pendingScreenRoute.collectAsState()
+            androidx.compose.runtime.LaunchedEffect(pendingRoute) {
+                pendingRoute?.let { target ->
+                    screenStack = listOf(QuranScreen.Home, target)
+                    pendingScreenRoute.value = null
+                }
+            }
 
             var showSettingsSheet by remember { mutableStateOf(false) }
             val settingsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -114,6 +221,8 @@ class MainActivity : ComponentActivity() {
             val aboutSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
             var showDonationSheet by remember { mutableStateOf(false) }
+            var showOccasionsSettingsSheet by remember { mutableStateOf(false) }
+            val occasionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val updateInfo by AppUpdateManager.updateState.collectAsState()
 
             androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -217,6 +326,36 @@ class MainActivity : ComponentActivity() {
                                     onNavigateToIslamicHeritage = {
                                         screenStack = screenStack + QuranScreen.IslamicHeritage
                                     },
+                                    onNavigateToQuranVirtues = {
+                                        screenStack = screenStack + QuranScreen.QuranVirtues
+                                    },
+                                    onNavigateToGreetingCards = {
+                                        screenStack = screenStack + QuranScreen.IslamicGreetingCards
+                                    },
+                                    onNavigateToKhatmahTracker = {
+                                        screenStack = screenStack + QuranScreen.KhatmahTracker
+                                    },
+                                    onNavigateToWaqfDedication = {
+                                        screenStack = screenStack + QuranScreen.WaqfDedication
+                                    },
+                                    onNavigateToMushafPages = { page ->
+                                        screenStack = screenStack + QuranScreen.MushafReader(page)
+                                    },
+                                    onNavigateToSunnahRawatib = {
+                                        screenStack = screenStack + QuranScreen.SunnahRawatib
+                                    },
+                                    onNavigateToSleepCompanion = {
+                                        screenStack = screenStack + QuranScreen.SleepCompanion
+                                    },
+                                    onNavigateToHifz = {
+                                        screenStack = screenStack + QuranScreen.HifzMemorization(78)
+                                    },
+                                    onNavigateToZakat = {
+                                        screenStack = screenStack + QuranScreen.ZakatCalculator
+                                    },
+                                    onOpenOccasionsSettings = {
+                                        showOccasionsSettingsSheet = true
+                                    },
                                     onOpenDonationSheet = {
                                         showDonationSheet = true
                                     },
@@ -242,6 +381,12 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onNavigateToDuaaKhatm = {
                                         screenStack = screenStack + QuranScreen.DuaaKhatm
+                                    },
+                                    onOpenMushafPages = { pageNum ->
+                                        screenStack = screenStack + QuranScreen.MushafReader(pageNum)
+                                    },
+                                    onOpenHifz = { surahNum ->
+                                        screenStack = screenStack + QuranScreen.HifzMemorization(surahNum)
                                     }
                                 )
                             }
@@ -312,6 +457,7 @@ class MainActivity : ComponentActivity() {
                             }
                             is QuranScreen.Tasbih -> {
                                 TasbihScreen(
+                                    viewModel = viewModel,
                                     onBack = {
                                         if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
                                     }
@@ -389,6 +535,100 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                             }
+                            is QuranScreen.QuranVirtues -> {
+                                QuranVirtuesEncyclopediaScreen(
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    },
+                                    onNavigateToSurah = { surahNumber ->
+                                        viewModel.loadSurah(surahNumber, 1)
+                                        screenStack = screenStack + QuranScreen.Reader(surahNumber, 1)
+                                    }
+                                )
+                            }
+                            is QuranScreen.IslamicGreetingCards -> {
+                                IslamicGreetingCardsScreen(
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    }
+                                )
+                            }
+                            is QuranScreen.KhatmahTracker -> {
+                                KhatmahTrackerScreen(
+                                    viewModel = viewModel,
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    },
+                                    onNavigateToDuaaKhatm = {
+                                        screenStack = screenStack + QuranScreen.DuaaKhatm
+                                    },
+                                    onNavigateToSurah = { surahNumber, ayahNumber ->
+                                        viewModel.loadSurah(surahNumber, ayahNumber)
+                                        screenStack = screenStack + QuranScreen.Reader(surahNumber, ayahNumber)
+                                    }
+                                )
+                            }
+                            is QuranScreen.WaqfDedication -> {
+                                WaqfDedicationScreen(
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    }
+                                )
+                            }
+                            is QuranScreen.MushafReader -> {
+                                MushafPageReaderScreen(
+                                    viewModel = viewModel,
+                                    initialPage = screen.initialPage,
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    }
+                                )
+                            }
+                            is QuranScreen.SunnahRawatib -> {
+                                SunnahRawatibScreen(
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    },
+                                    onNavigateToAfterPrayerAdhkar = {
+                                        screenStack = screenStack + QuranScreen.Adhkar(AdhkarCategory.AFTER_PRAYER)
+                                    }
+                                )
+                            }
+                            is QuranScreen.SleepCompanion -> {
+                                SleepCompanionScreen(
+                                    viewModel = viewModel,
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    },
+                                    onNavigateToReader = { surahNum, ayahNum ->
+                                        viewModel.loadSurah(surahNum, ayahNum)
+                                        screenStack = screenStack + QuranScreen.Reader(surahNum, ayahNum)
+                                    }
+                                )
+                            }
+                            is QuranScreen.HifzMemorization -> {
+                                HifzMemorizationScreen(
+                                    viewModel = viewModel,
+                                    initialSurahNumber = screen.initialSurahNumber,
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    }
+                                )
+                            }
+                            is QuranScreen.ZakatCalculator -> {
+                                ZakatCalculatorScreen(
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    }
+                                )
+                            }
+                        }
+
+                        if (showOccasionsSettingsSheet) {
+                            IslamicOccasionsSettingsSheet(
+                                sheetState = occasionsSheetState,
+                                onDismissRequest = { showOccasionsSettingsSheet = false }
+                            )
                         }
 
                         if (showSettingsSheet) {

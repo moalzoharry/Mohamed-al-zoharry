@@ -30,6 +30,9 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             playAdhanAudio(context, prayerName, cityName)
         }
 
+        // Schedule automatic gentle Post-Prayer Adhkar & Sunnah Rawatib reminder
+        com.example.reminder.PostPrayerAdhkarScheduler.scheduleAfterPrayer(context, prayerId, prayerName)
+
         // Reschedule alarms for upcoming prayers
         PrayerAlarmScheduler.rescheduleAll(context)
     }

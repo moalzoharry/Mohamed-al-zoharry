@@ -32,10 +32,22 @@ enum class WirdGoalType(
         iconEmoji = "🌟"
     ),
     SURAH_MULK(
-        titleArabic = "سورة الملك (المنجية)",
+        titleArabic = "سورة الملك (المنجية من عذاب القبر)",
         subtitleArabic = "تذكير بقراءة سورة الملك يومياً قبل النوم",
         iconEmoji = "👑",
         defaultSurahNumber = 67
+    ),
+    SURAH_WAQIAH(
+        titleArabic = "سورة الواقعة (مانعة الفقر وجالبة الرزق)",
+        subtitleArabic = "«مَنْ قَرَأَ سُورَةَ الْوَاقِعَةِ كُلَّ لَيْلَةٍ لَمْ تُصِبْهُ فَاقَةٌ أَبَدًا»",
+        iconEmoji = "💎",
+        defaultSurahNumber = 56
+    ),
+    SURAH_KAHF(
+        titleArabic = "سورة الكهف (نور ما بين الجمعتين)",
+        subtitleArabic = "«أَضَاءَ لَهُ مِنَ النُّورِ مَا بَيْنَ الْجُمُعَتَيْنِ» تذكير ليلة ويوم الجمعة",
+        iconEmoji = "💡",
+        defaultSurahNumber = 18
     ),
     CONTINUE_LAST_READ(
         titleArabic = "متابعة من آخر موضع",
@@ -54,6 +66,7 @@ data class DailyWirdReminder(
     val wirdGoalType: WirdGoalType = WirdGoalType.ONE_PAGE,
     val customMessage: String = "حان موعد وردك القرآني اليومي.. نوّر قلبك ويومك بآيات من الذكر الحكيم 📖",
     val remindOnFridaySurahKahf: Boolean = true,
+    val remindNightlySurahWaqiah: Boolean = true,
     val soundEnabled: Boolean = true,
     val vibrateEnabled: Boolean = true
 ) {

@@ -4,16 +4,9 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
-    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
         android:allowBackup="true"
@@ -27,83 +20,41 @@
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:label="@string/app_name"
             android:theme="@style/Theme.MyApplication">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
 
         <receiver
-            android:name="com.example.reminder.DailyWirdAlarmReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="com.example.quran.ACTION_DAILY_WIRD_ALARM" />
-            </intent-filter>
-        </receiver>
-
+            android:name=".reminder.IslamicOccasionAlarmReceiver"
+            android:exported="false" />
         <receiver
-            android:name="com.example.reminder.PeriodicDhikrAlarmReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-                <action android:name="com.example.quran.ACTION_PERIODIC_DHIKR_ALARM" />
-            </intent-filter>
-        </receiver>
-
+            android:name=".reminder.WirdCompanionAlarmReceiver"
+            android:exported="false" />
         <receiver
-            android:name="com.example.reminder.WirdCompanionAlarmReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
-            </intent-filter>
-        </receiver>
-
+            android:name=".reminder.DailyWirdAlarmReceiver"
+            android:exported="false" />
         <receiver
-            android:name="com.example.prayer.PrayerAlarmReceiver"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
-                <action android:name="com.example.quran.ACTION_PRAYER_ALARM" />
-            </intent-filter>
-        </receiver>
-
-        <!-- Home Screen AppWidget: مواقيت الصلاة والعد التنازلي والتاريخ الهجري -->
+            android:name=".reminder.NotificationActionReceiver"
+            android:exported="false" />
         <receiver
-            android:name="com.example.widget.PrayerTimesWidgetProvider"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
-                <action android:name="com.example.quran.ACTION_REFRESH_PRAYER_WIDGET" />
-            </intent-filter>
-            <meta-data
-                android:name="android.appwidget.provider"
-                android:resource="@xml/prayer_times_widget_info" />
-        </receiver>
-
+            android:name=".reminder.PeriodicDhikrAlarmReceiver"
+            android:exported="false" />
         <receiver
-            android:name="com.example.reminder.NotificationActionReceiver"
-            android:exported="false">
-            <intent-filter>
-                <action android:name="com.example.quran.ACTION_NOTIFICATION_DONE" />
-                <action android:name="com.example.quran.ACTION_NOTIFICATION_DISMISS" />
-                <action android:name="com.example.quran.ACTION_NOTIFICATION_SETTINGS" />
-            </intent-filter>
-        </receiver>
-
-        <service
-            android:name="com.example.prayer.AdhanPlaybackService"
-            android:foregroundServiceType="mediaPlayback"
+            android:name=".prayer.PrayerAlarmReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".tasbih.TasbihLockScreenReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".reminder.PostPrayerAdhkarReceiver"
+            android:exported="false" />
+        <receiver
+            android:name=".reminder.SleepCompanionAlarmReceiver"
             android:exported="false" />
     </application>
 

@@ -8,13 +8,35 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.example.R
 
+// Font families
+val TajawalFontFamily = FontFamily(
+    Font(R.font.tajawal, FontWeight.Normal)
+)
+
 val AmiriFontFamily = FontFamily(
     Font(R.font.amiri, FontWeight.Normal)
 )
 
-val TajawalFontFamily = FontFamily(
-    Font(R.font.tajawal, FontWeight.Normal)
+val AmiriQuranFontFamily = FontFamily(
+    Font(R.font.amiri_quran, FontWeight.Normal)
 )
+
+val NotoNaskhFontFamily = FontFamily(
+    Font(R.font.noto_naskh_arabic, FontWeight.Normal)
+)
+
+val ScheherazadeFontFamily = FontFamily(
+    Font(R.font.scheherazade_new, FontWeight.Normal)
+)
+
+fun com.example.data.model.QuranFontFamily.toFontFamily(): FontFamily {
+    return when (this) {
+        com.example.data.model.QuranFontFamily.AMIRI_QURAN -> AmiriQuranFontFamily
+        com.example.data.model.QuranFontFamily.AMIRI_CLASSIC -> AmiriFontFamily
+        com.example.data.model.QuranFontFamily.NOTO_NASKH -> NotoNaskhFontFamily
+        com.example.data.model.QuranFontFamily.SCHEHERAZADE -> ScheherazadeFontFamily
+    }
+}
 
 val QuranTypography = Typography(
     displayLarge = TextStyle(
@@ -26,20 +48,20 @@ val QuranTypography = Typography(
     displayMedium = TextStyle(
         fontFamily = AmiriFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 28.sp,
-        lineHeight = 38.sp
+        fontSize = 26.sp,
+        lineHeight = 36.sp
     ),
     titleLarge = TextStyle(
         fontFamily = TajawalFontFamily,
         fontWeight = FontWeight.Bold,
-        fontSize = 22.sp,
-        lineHeight = 28.sp
+        fontSize = 20.sp,
+        lineHeight = 26.sp
     ),
     titleMedium = TextStyle(
         fontFamily = TajawalFontFamily,
         fontWeight = FontWeight.SemiBold,
-        fontSize = 18.sp,
-        lineHeight = 24.sp
+        fontSize = 17.sp,
+        lineHeight = 22.sp
     ),
     titleSmall = TextStyle(
         fontFamily = TajawalFontFamily,
@@ -50,25 +72,25 @@ val QuranTypography = Typography(
     bodyLarge = TextStyle(
         fontFamily = TajawalFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp
+        fontSize = 15.sp,
+        lineHeight = 22.sp
     ),
     bodyMedium = TextStyle(
         fontFamily = TajawalFontFamily,
         fontWeight = FontWeight.Normal,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
+        fontSize = 13.sp,
+        lineHeight = 18.sp
     ),
     labelLarge = TextStyle(
         fontFamily = TajawalFontFamily,
-        fontWeight = FontWeight.Medium,
-        fontSize = 14.sp,
-        lineHeight = 20.sp
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 13.sp,
+        lineHeight = 18.sp
     ),
     labelMedium = TextStyle(
         fontFamily = TajawalFontFamily,
-        fontWeight = FontWeight.Normal,
-        fontSize = 12.sp,
-        lineHeight = 16.sp
+        fontWeight = FontWeight.Medium,
+        fontSize = 11.sp,
+        lineHeight = 15.sp
     )
 )

@@ -64,6 +64,9 @@ import com.example.data.model.ReadingSettings
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.QuranGold
 import com.example.ui.theme.TajawalFontFamily
+import com.example.ui.theme.toFontFamily
+import com.example.util.QuranSacredColorizer
+import androidx.compose.ui.text.buildAnnotatedString
 
 @Composable
 fun AyahItemCard(
@@ -96,8 +99,14 @@ fun AyahItemCard(
         if (theme.isDark) Color(0xFFB8AE9C) else Color(0xFF6B5845)
     } else rawSecondaryColor
 
+    val specialAyahInfo = QuranSacredColorizer.getSpecialAyahBadge(ayah.surahNumber, ayah.ayahNumber)
+
     val activeBorderColor by animateColorAsState(
-        targetValue = if (isPlaying) accentColor else borderColor,
+        targetValue = when {
+            isPlaying -> accentColor
+            specialAyahInfo != null -> specialAyahInfo.borderColor
+            else -> borderColor
+        },
         label = "ayah_border"
     )
 
@@ -124,7 +133,7 @@ fun AyahItemCard(
             .padding(horizontal = 14.dp, vertical = 6.dp)
             .testTag("ayah_card_${ayah.surahNumber}_${ayah.ayahNumber}")
             .border(
-                width = if (isPlaying) 2.dp else 1.dp,
+                width = if (isPlaying) 2.dp else if (specialAyahInfo != null) 1.5.dp else 1.dp,
                 color = activeBorderColor,
                 shape = RoundedCornerShape(16.dp)
             ),
@@ -139,16 +148,99 @@ fun AyahItemCard(
                 .fillMaxWidth()
                 .padding(16.dp)
         ) {
+            // Special Ayah Royal Gilded Banner (Ayah Al-Kursi, Khawatim Al-Baqarah, Ayah An-Nur)
+            if (specialAyahInfo != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = specialAyahInfo.borderColor.copy(alpha = if (theme.isDark) 0.18f else 0.12f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, specialAyahInfo.borderColor.copy(alpha = 0.6f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(text = specialAyahInfo.badgeEmoji, fontSize = 15.sp)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = specialAyahInfo.title,
+                                fontFamily = AmiriFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = specialAyahInfo.borderColor
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Text(
+                            text = specialAyahInfo.subtitle,
+                            fontFamily = TajawalFontFamily,
+                            fontSize = 11.sp,
+                            color = textColor.copy(alpha = 0.85f),
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
+            }
+
+    val sajdahInfo = remember(ayah.surahNumber, ayah.ayahNumber) {
+        com.example.data.model.QuranSajdahRepository.isSajdahAyah(ayah.surahNumber, ayah.ayahNumber)
+    }
+    var showSajdahDialog by remember { mutableStateOf(false) }
+
+    if (showSajdahDialog && sajdahInfo != null) {
+        SajdahAyahDialog(
+            sajdah = sajdahInfo,
+            onDismiss = { showSajdahDialog = false }
+        )
+    }
+
             // Header: Ayah Number & Surah Ref
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                AyahNumberBadge(
-                    number = ayah.ayahNumber,
-                    theme = theme
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AyahNumberBadge(
+                        number = ayah.ayahNumber,
+                        theme = theme
+                    )
+
+                    if (sajdahInfo != null) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = com.example.ui.theme.IslamicGreen.copy(alpha = 0.18f),
+                            border = androidx.compose.foundation.BorderStroke(1.dp, com.example.ui.theme.IslamicGreen.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .clickable { showSajdahDialog = true }
+                                .testTag("sajdah_badge_${ayah.ayahNumber}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(text = "۩", fontSize = 13.sp, color = com.example.ui.theme.IslamicGreen)
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "سجدة تلاوة",
+                                    fontFamily = TajawalFontFamily,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = com.example.ui.theme.IslamicGreen
+                                )
+                            }
+                        }
+                    }
+                }
 
                 if (isPlaying) {
                     Surface(
@@ -195,11 +287,24 @@ fun AyahItemCard(
 
             Spacer(modifier = Modifier.height(12.dp))
 
-            // Quran Ayah Text
+            // Quran Ayah Text with Sacred Words Colorization
             val displayText = if (settings.showTashkeel) ayah.textWithTashkeel else ayah.textClean
+            val annotatedAyahText = remember(displayText, theme.isDark, settings.highlightSacredWords, ayah.ayahNumber, ayah.surahNumber) {
+                QuranSacredColorizer.colorizeAyahText(
+                    rawText = displayText,
+                    isDark = theme.isDark,
+                    isAyah1 = ayah.ayahNumber == 1,
+                    surahNumber = ayah.surahNumber,
+                    enabled = settings.highlightSacredWords
+                )
+            }
+
             Text(
-                text = "$displayText ﴿${formatArabicNumber(ayah.ayahNumber)}﴾",
-                fontFamily = AmiriFontFamily,
+                text = buildAnnotatedString {
+                    append(annotatedAyahText)
+                    append(" ﴿${formatArabicNumber(ayah.ayahNumber)}﴾")
+                },
+                fontFamily = settings.quranFont.toFontFamily(),
                 fontSize = settings.quranFontSize.sp,
                 lineHeight = (settings.quranFontSize * 1.85f).sp,
                 fontWeight = FontWeight.Normal,

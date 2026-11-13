@@ -28,7 +28,49 @@ class QuranAudioPlayer(private val context: Context) {
     val playerState: StateFlow<AudioPlayerState> = _playerState.asStateFlow()
 
     var onAyahChanged: ((Int, Int) -> Unit)? = null
+    var onSurahCompleted: (() -> Unit)? = null
     private var totalAyahsInCurrentSurah: Int = 7
+
+    // Hifz range repeat state (-1 means inactive)
+    private var activeRangeStart: Int = -1
+    private var activeRangeEnd: Int = -1
+    private var activeRangeRepeatTotal: Int = 1 // -1 means infinite loop
+    private var activeRangeIteration: Int = 1
+
+    fun clearRange() {
+        activeRangeStart = -1
+        activeRangeEnd = -1
+        activeRangeRepeatTotal = 1
+        activeRangeIteration = 1
+    }
+
+    fun playAyahRange(
+        surahNumber: Int,
+        startAyah: Int,
+        endAyah: Int,
+        surahName: String,
+        totalAyahs: Int,
+        rangeRepeatCount: Int = 3,
+        perAyahRepeat: RepeatMode = _playerState.value.repeatMode,
+        reciter: QuranReciter = _playerState.value.reciter
+    ) {
+        val safeStart = startAyah.coerceIn(1, totalAyahs)
+        val safeEnd = endAyah.coerceIn(safeStart, totalAyahs)
+        activeRangeStart = safeStart
+        activeRangeEnd = safeEnd
+        activeRangeRepeatTotal = rangeRepeatCount
+        activeRangeIteration = 1
+        playAyahInternal(
+            surahNumber = surahNumber,
+            ayahNumber = safeStart,
+            surahName = surahName,
+            totalAyahs = totalAyahs,
+            reciter = reciter,
+            repeatMode = perAyahRepeat,
+            repeatCount = 1,
+            preserveRange = true
+        )
+    }
 
     fun setReciter(reciter: QuranReciter) {
         val currentState = _playerState.value
@@ -70,6 +112,31 @@ class QuranAudioPlayer(private val context: Context) {
         repeatMode: RepeatMode = _playerState.value.repeatMode,
         repeatCount: Int = 1
     ) {
+        playAyahInternal(
+            surahNumber = surahNumber,
+            ayahNumber = ayahNumber,
+            surahName = surahName,
+            totalAyahs = totalAyahs,
+            reciter = reciter,
+            repeatMode = repeatMode,
+            repeatCount = repeatCount,
+            preserveRange = false
+        )
+    }
+
+    private fun playAyahInternal(
+        surahNumber: Int,
+        ayahNumber: Int,
+        surahName: String,
+        totalAyahs: Int,
+        reciter: QuranReciter,
+        repeatMode: RepeatMode,
+        repeatCount: Int,
+        preserveRange: Boolean
+    ) {
+        if (!preserveRange) {
+            clearRange()
+        }
         totalAyahsInCurrentSurah = totalAyahs
         _playerState.value = _playerState.value.copy(
             isBuffering = true,
@@ -143,43 +210,75 @@ class QuranAudioPlayer(private val context: Context) {
         val currentState = _playerState.value
         val repeatMode = currentState.repeatMode
         val currentRepeat = currentState.currentRepeatCount
+        val inRange = activeRangeStart > 0 && activeRangeEnd >= activeRangeStart
 
         if (repeatMode == RepeatMode.INFINITE) {
-            // Replay same ayah indefinitely
-            playAyah(
+            playAyahInternal(
                 surahNumber = surahNumber,
                 ayahNumber = ayahNumber,
                 surahName = surahName,
                 totalAyahs = totalAyahs,
                 reciter = currentState.reciter,
                 repeatMode = repeatMode,
-                repeatCount = currentRepeat + 1
+                repeatCount = currentRepeat + 1,
+                preserveRange = inRange
             )
         } else if (currentRepeat < repeatMode.count) {
-            // Replay same ayah until requested repeat count is reached
-            playAyah(
+            playAyahInternal(
                 surahNumber = surahNumber,
                 ayahNumber = ayahNumber,
                 surahName = surahName,
                 totalAyahs = totalAyahs,
                 reciter = currentState.reciter,
                 repeatMode = repeatMode,
-                repeatCount = currentRepeat + 1
+                repeatCount = currentRepeat + 1,
+                preserveRange = inRange
             )
-        } else {
-            // Move to next ayah in surah
-            if (ayahNumber < totalAyahs) {
-                playAyah(
+        } else if (inRange && !currentState.reciter.isSurahLevel) {
+            if (ayahNumber < activeRangeEnd) {
+                playAyahInternal(
                     surahNumber = surahNumber,
                     ayahNumber = ayahNumber + 1,
                     surahName = surahName,
                     totalAyahs = totalAyahs,
                     reciter = currentState.reciter,
                     repeatMode = repeatMode,
-                    repeatCount = 1
+                    repeatCount = 1,
+                    preserveRange = true
+                )
+            } else if (activeRangeRepeatTotal == -1 || activeRangeIteration < activeRangeRepeatTotal) {
+                activeRangeIteration += 1
+                playAyahInternal(
+                    surahNumber = surahNumber,
+                    ayahNumber = activeRangeStart,
+                    surahName = surahName,
+                    totalAyahs = totalAyahs,
+                    reciter = currentState.reciter,
+                    repeatMode = repeatMode,
+                    repeatCount = 1,
+                    preserveRange = true
+                )
+            } else {
+                clearRange()
+                _playerState.value = currentState.copy(isPlaying = false, currentRepeatCount = 1)
+                onSurahCompleted?.invoke()
+            }
+        } else {
+            // Move to next ayah in surah (unless reciter plays full surah track or last ayah reached)
+            if (!currentState.reciter.isSurahLevel && ayahNumber < totalAyahs) {
+                playAyahInternal(
+                    surahNumber = surahNumber,
+                    ayahNumber = ayahNumber + 1,
+                    surahName = surahName,
+                    totalAyahs = totalAyahs,
+                    reciter = currentState.reciter,
+                    repeatMode = repeatMode,
+                    repeatCount = 1,
+                    preserveRange = false
                 )
             } else {
                 _playerState.value = currentState.copy(isPlaying = false, currentRepeatCount = 1)
+                onSurahCompleted?.invoke()
             }
         }
     }

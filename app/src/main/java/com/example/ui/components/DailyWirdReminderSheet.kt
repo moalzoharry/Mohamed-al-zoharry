@@ -91,6 +91,7 @@ fun DailyWirdReminderSheet(
     var selectedGoal by remember { mutableStateOf(reminder.wirdGoalType) }
     var customMessage by remember { mutableStateOf(reminder.customMessage) }
     var remindFridayKahf by remember { mutableStateOf(reminder.remindOnFridaySurahKahf) }
+    var remindNightlyWaqiah by remember { mutableStateOf(reminder.remindNightlySurahWaqiah) }
     var soundEnabled by remember { mutableStateOf(reminder.soundEnabled) }
     var vibrateEnabled by remember { mutableStateOf(reminder.vibrateEnabled) }
 
@@ -595,6 +596,41 @@ fun DailyWirdReminderSheet(
                 )
             }
 
+            // Nightly Surah Al-Waqiah switch (مانعة الفقر)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "سورة الواقعة كل ليلة (مانعة الفقر) 💎",
+                            fontFamily = TajawalFontFamily,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = "«مَنْ قَرَأَ سُورَةَ الْوَاقِعَةِ كُلَّ لَيْلَةٍ لَمْ تُصِبْهُ فَاقَةٌ أَبَدًا»",
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 11.sp,
+                        color = QuranGold
+                    )
+                }
+                Switch(
+                    checked = remindNightlyWaqiah,
+                    onCheckedChange = { remindNightlyWaqiah = it },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = IslamicGreen
+                    )
+                )
+            }
+
             // Sound switch
             Row(
                 modifier = Modifier
@@ -703,6 +739,7 @@ fun DailyWirdReminderSheet(
                             wirdGoalType = selectedGoal,
                             customMessage = customMessage,
                             remindOnFridaySurahKahf = remindFridayKahf,
+                            remindNightlySurahWaqiah = remindNightlyWaqiah,
                             soundEnabled = soundEnabled,
                             vibrateEnabled = vibrateEnabled
                         )

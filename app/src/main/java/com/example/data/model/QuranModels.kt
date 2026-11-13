@@ -203,9 +203,37 @@ enum class AutoNightModeOption(val titleArabic: String, val subtitleArabic: Stri
     FOLLOW_SYSTEM("اتباع مظهر النظام", "مزامنة تلقائية مع الوضع الداكن لنظام الهاتف")
 }
 
+enum class QuranFontFamily(
+    val titleArabic: String,
+    val subtitleArabic: String,
+    val previewSample: String
+) {
+    AMIRI_QURAN(
+        titleArabic = "مصحف المدينة (الرسم العثماني)",
+        subtitleArabic = "الخط القرآني الأصيل المعتمد لآيات الذكر الحكيم",
+        previewSample = "بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ"
+    ),
+    AMIRI_CLASSIC(
+        titleArabic = "الأميري الكلاسيكي",
+        subtitleArabic = "خط قرآني عريق ومريح للعين مع وضوح تام للتشكيل",
+        previewSample = "الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ"
+    ),
+    NOTO_NASKH(
+        titleArabic = "خط النسخ القرآني الواضح",
+        subtitleArabic = "خط عريض فائق الوضوح ومثالي لكبار السن والقراءة المطولة",
+        previewSample = "الرَّحْمَٰنِ الرَّحِيمِ ﴿٣﴾ مَالِكِ يَوْمِ الدِّينِ"
+    ),
+    SCHEHERAZADE(
+        titleArabic = "خط شهرزاد التراثي",
+        subtitleArabic = "رسم كوفي ومخطوط عربي فخم للأدعية وتلاوة القرآن",
+        previewSample = "إِيَّاكَ نَعْبُدُ وَإِيَّاكَ نَسْتَعِينُ"
+    )
+}
+
 data class ReadingSettings(
     val quranFontSize: Float = 27f,
     val tafsirFontSize: Float = 16f,
+    val quranFont: QuranFontFamily = QuranFontFamily.AMIRI_QURAN,
     val theme: ReadingTheme = ReadingTheme.PARCHMENT,
     val previousDayTheme: ReadingTheme = ReadingTheme.PARCHMENT,
     val readingMode: ReadingMode = ReadingMode.AYAH_BY_AYAH,
@@ -216,6 +244,7 @@ data class ReadingSettings(
     val autoScrollAudio: Boolean = true,
     val autoNightMode: AutoNightModeOption = AutoNightModeOption.AUTO_TIME,
     val eyeComfortWarmFilter: Boolean = false,
+    val highlightSacredWords: Boolean = true,
     val appLanguage: com.example.util.AppLanguage = com.example.util.AppLanguage.ARABIC
 )
 

@@ -41,6 +41,7 @@ import androidx.compose.material3.SheetState
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -67,7 +68,11 @@ import com.example.data.model.TafsirSource
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.IslamicGreen
 import com.example.ui.theme.QuranGold
+import com.example.ui.theme.QuranGoldDark
 import com.example.ui.theme.TajawalFontFamily
+
+import com.example.data.model.QuranFontFamily
+import com.example.ui.theme.toFontFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +85,7 @@ fun ReadingSettingsBottomSheet(
 ) {
     var quranFontSize by remember(settings) { mutableFloatStateOf(settings.quranFontSize) }
     var tafsirFontSize by remember(settings) { mutableFloatStateOf(settings.tafsirFontSize) }
+    var selectedQuranFont by remember(settings) { mutableStateOf(settings.quranFont) }
     var selectedTheme by remember(settings) { mutableStateOf(settings.theme) }
     var previousDayTheme by remember(settings) { mutableStateOf(settings.previousDayTheme) }
     var selectedMode by remember(settings) { mutableStateOf(settings.readingMode) }
@@ -90,6 +96,7 @@ fun ReadingSettingsBottomSheet(
     var autoScrollAudio by remember(settings) { mutableStateOf(settings.autoScrollAudio) }
     var autoNightMode by remember(settings) { mutableStateOf(settings.autoNightMode) }
     var eyeComfortWarmFilter by remember(settings) { mutableStateOf(settings.eyeComfortWarmFilter) }
+    var highlightSacredWords by remember(settings) { mutableStateOf(settings.highlightSacredWords) }
     var selectedLanguage by remember(settings) { mutableStateOf(settings.appLanguage) }
 
     fun notifySave(
@@ -97,6 +104,7 @@ fun ReadingSettingsBottomSheet(
         prevTheme: ReadingTheme = previousDayTheme,
         qSize: Float = quranFontSize,
         tSize: Float = tafsirFontSize,
+        qFont: QuranFontFamily = selectedQuranFont,
         mode: ReadingMode = selectedMode,
         tashkeel: Boolean = showTashkeel,
         tafsir: TafsirSource = selectedTafsir,
@@ -105,6 +113,7 @@ fun ReadingSettingsBottomSheet(
         autoScroll: Boolean = autoScrollAudio,
         nightModeOpt: AutoNightModeOption = autoNightMode,
         eyeComfort: Boolean = eyeComfortWarmFilter,
+        highlightSacred: Boolean = highlightSacredWords,
         lang: com.example.util.AppLanguage = selectedLanguage
     ) {
         onSaveSettings(
@@ -113,6 +122,7 @@ fun ReadingSettingsBottomSheet(
                 previousDayTheme = prevTheme,
                 quranFontSize = qSize,
                 tafsirFontSize = tSize,
+                quranFont = qFont,
                 readingMode = mode,
                 showTashkeel = tashkeel,
                 selectedTafsir = tafsir,
@@ -121,6 +131,7 @@ fun ReadingSettingsBottomSheet(
                 autoScrollAudio = autoScroll,
                 autoNightMode = nightModeOpt,
                 eyeComfortWarmFilter = eyeComfort,
+                highlightSacredWords = highlightSacred,
                 appLanguage = lang
             )
         )
@@ -213,7 +224,7 @@ fun ReadingSettingsBottomSheet(
                                 "الْحَمْدُ لِلَّهِ رَبِّ الْعَالَمِينَ ﴿١﴾"
                             else
                                 "الحمد لله رب العالمين ﴿١﴾",
-                            fontFamily = AmiriFontFamily,
+                            fontFamily = selectedQuranFont.toFontFamily(),
                             fontSize = quranFontSize.sp,
                             lineHeight = (quranFontSize * 1.8f).sp,
                             color = Color(selectedTheme.textColorHex),
@@ -501,6 +512,126 @@ fun ReadingSettingsBottomSheet(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            // 3.5. QURAN FONT FAMILY CHOOSER
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.FormatSize,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Column {
+                    Text(
+                        text = "نوع الخط القرآني المفضل",
+                        fontFamily = TajawalFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "اختر رسم ومخطوط المصحف الذي تستريح له عيناك",
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuranFontFamily.values().forEach { fontOption ->
+                    val isFontSelected = selectedQuranFont == fontOption
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isFontSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        border = androidx.compose.foundation.BorderStroke(
+                            width = if (isFontSelected) 1.5.dp else 1.dp,
+                            color = if (isFontSelected) QuranGold else MaterialTheme.colorScheme.outline.copy(alpha = 0.3f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                selectedQuranFont = fontOption
+                                notifySave(qFont = fontOption)
+                            }
+                            .testTag("font_family_option_${fontOption.name}")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = fontOption.titleArabic,
+                                        fontFamily = TajawalFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp,
+                                        color = if (isFontSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                    )
+                                    if (fontOption == QuranFontFamily.AMIRI_QURAN) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = QuranGold.copy(alpha = 0.2f)
+                                        ) {
+                                            Text(
+                                                text = "الموصى به",
+                                                fontFamily = TajawalFontFamily,
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = QuranGoldDark,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Text(
+                                    text = fontOption.subtitleArabic,
+                                    fontFamily = TajawalFontFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = fontOption.previewSample,
+                                    fontFamily = fontOption.toFontFamily(),
+                                    fontSize = 16.sp,
+                                    color = if (isFontSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            if (isFontSelected) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(24.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Check,
+                                        contentDescription = "تم الاختيار",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(20.dp))
+
             // 4. QURAN FONT SIZE SLIDER
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -610,6 +741,158 @@ fun ReadingSettingsBottomSheet(
                     },
                     modifier = Modifier.testTag("tashkeel_switch")
                 )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 6.5 SACRED WORDS & FAWATIH AS-SUWAR COLOR HIGHLIGHTING
+            Card(
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                border = CardDefaults.outlinedCardBorder(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(text = "💎", fontSize = 20.sp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "تلوين الكلمات الشريفة وفواتح السور",
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "تمييز لفظ الجلالة والأنبياء وآيات الشرف الكبرى",
+                                    fontFamily = TajawalFontFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Switch(
+                            checked = highlightSacredWords,
+                            onCheckedChange = {
+                                highlightSacredWords = it
+                                notifySave(highlightSacred = it)
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = QuranGold,
+                                checkedTrackColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier.testTag("sacred_words_switch")
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Color Legend Preview
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        // 1. Allah
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFD32F2F).copy(alpha = 0.15f),
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFFD32F2F)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "🔴 الله",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFFD32F2F),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+
+                        // 2. Allahumma
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFD4AF37).copy(alpha = 0.15f),
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFFD4AF37)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "✨ اللَّهُمَّ",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFFC79100),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+
+                        // 3. Prophet Muhammad ﷺ
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF0288D1).copy(alpha = 0.15f),
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFF0288D1)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "💠 محمّد ﷺ",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFF0288D1),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+
+                        // 4. Other Prophets
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFF2E7D32).copy(alpha = 0.15f),
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFF2E7D32)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "🟢 الأنبياء",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFF2E7D32),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+
+                        // 5. Fawatih As-Suwar
+                        Surface(
+                            shape = RoundedCornerShape(8.dp),
+                            color = Color(0xFFFFB300).copy(alpha = 0.15f),
+                            border = androidx.compose.foundation.BorderStroke(0.5.dp, Color(0xFFFFB300)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "👑 الم",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color(0xFFE65100),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
             }
 
             Spacer(modifier = Modifier.height(14.dp))

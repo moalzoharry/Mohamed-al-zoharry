@@ -55,9 +55,15 @@ import com.example.ui.components.AudioBottomPlayer
 import com.example.ui.components.ContentProtectionWarningDialog
 import com.example.ui.components.DailyWirdCard
 import com.example.ui.components.DailyWirdReminderSheet
+import com.example.ui.components.CommunityInviteCard
 import com.example.ui.components.PeriodicDhikrReminderSheet
+import com.example.ui.components.AllSajdahsCatalogDialog
+import com.example.ui.components.formatArabicNumber
+import androidx.compose.material.icons.filled.Share
 import com.example.ui.components.PrayerCountdownCard
 import com.example.ui.components.ReciterSelectionBottomSheet
+import com.example.ui.components.SleepTimerSelectionDialog
+import com.example.ui.components.DailyTadabburCard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -112,15 +118,29 @@ fun HomeScreen(
     onNavigateToCustomAdhans: () -> Unit = {},
     onNavigateToHijriCalendar: () -> Unit = {},
     onNavigateToIslamicHeritage: () -> Unit = {},
+    onNavigateToQuranVirtues: () -> Unit = {},
+    onNavigateToGreetingCards: () -> Unit = {},
+    onNavigateToKhatmahTracker: () -> Unit = {},
+    onNavigateToWaqfDedication: () -> Unit = {},
+    onNavigateToMushafPages: (page: Int) -> Unit = {},
+    onNavigateToSunnahRawatib: () -> Unit = {},
+    onNavigateToSleepCompanion: () -> Unit = {},
+    onNavigateToHifz: () -> Unit = {},
+    onNavigateToZakat: () -> Unit = {},
+    onOpenOccasionsSettings: () -> Unit = {},
     onOpenDonationSheet: () -> Unit = {},
     onCheckUpdates: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenAbout: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val surahs = viewModel.allSurahs
     var showProtectionDialog by remember { mutableStateOf(false) }
     val lastRead by viewModel.lastRead.collectAsState()
+    val allReadingProgress by viewModel.allReadingProgress.collectAsState()
+    val khatmahState by viewModel.khatmahState.collectAsState()
+    var showSajdahCatalogDialog by remember { mutableStateOf(false) }
     val audioState by viewModel.audioPlayerState.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val wirdReminder by viewModel.dailyWirdReminder.collectAsState()
@@ -134,6 +154,8 @@ fun HomeScreen(
     val wirdSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showPeriodicDhikrSheet by remember { mutableStateOf(false) }
     val periodicDhikrSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sleepTimerState by viewModel.sleepTimerState.collectAsState()
+    var showSleepTimerDialog by remember { mutableStateOf(false) }
 
     val filteredSurahs = remember(surahs, filterQuery) {
         if (filterQuery.isBlank()) surahs
@@ -214,6 +236,17 @@ fun HomeScreen(
                     }
 
                     IconButton(
+                        onClick = onNavigateToBookmarks,
+                        modifier = Modifier.testTag("bookmarks_icon_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Bookmark,
+                            contentDescription = "قائمة الحفظ ومواضع القراءة",
+                            tint = QuranGold
+                        )
+                    }
+
+                    IconButton(
                         onClick = onNavigateToSearch,
                         modifier = Modifier.testTag("search_icon_button")
                     ) {
@@ -231,6 +264,17 @@ fun HomeScreen(
                         Icon(
                             imageVector = Icons.Default.Mosque,
                             contentDescription = "مواقيت الصلاة والأذان",
+                            tint = QuranGold
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { viewModel.communityRepo.shareGeneral(context) },
+                        modifier = Modifier.testTag("home_share_app_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = "دعوة الأصدقاء ومشاركة الخير",
                             tint = QuranGold
                         )
                     }
@@ -292,12 +336,13 @@ fun HomeScreen(
                 onPrevious = { viewModel.audioPlayer.previousAyah() },
                 onRepeatClick = { viewModel.cycleRepeatMode() },
                 onSelectReciterClick = { showReciterSheet = true },
-                onStop = { viewModel.audioPlayer.stop() }
+                onStop = { viewModel.audioPlayer.stop() },
+                sleepTimerState = sleepTimerState,
+                onSleepTimerClick = { showSleepTimerDialog = true }
             )
         },
         modifier = modifier.testTag("home_screen")
     ) { paddingValues ->
-        val context = LocalContext.current
         val wallpaperPrefs = remember { context.getSharedPreferences("islamic_wallpaper_prefs", Context.MODE_PRIVATE) }
         val presetWpId = wallpaperPrefs.getString("preset_wallpaper_id", null)
 
@@ -487,6 +532,23 @@ fun HomeScreen(
                 PrayerCountdownCard(
                     schedule = prayerSchedule,
                     onClick = onNavigateToPrayerTimes
+                )
+            }
+
+            // 0.52. DAILY TADABBUR CARD
+            item {
+                DailyTadabburCard(
+                    viewModel = viewModel,
+                    onOpenInReader = onNavigateToReader
+                )
+            }
+
+            // 0.55. COMMUNITY LIVE COUNTER & INVITE FRIENDS ROYAL CARD
+            item {
+                val communityStats by viewModel.communityStats.collectAsState()
+                CommunityInviteCard(
+                    stats = communityStats,
+                    communityRepo = viewModel.communityRepo
                 )
             }
 
@@ -685,7 +747,19 @@ fun HomeScreen(
 
                         Spacer(modifier = Modifier.height(8.dp))
 
-                        // Row 7: المتحف والتراث الإسلامي الشامل
+                        // Row 7: موسوعة فضائل وأسرار سور القرآن الـ 114 والآيات المنجية
+                        IslamicQuickServiceTile(
+                            iconText = "💎",
+                            title = "فضائل وأسرار سور القرآن الكريم (١١٤ سورة)",
+                            subtitle = "الآيات المنجية • أسرار الواقعة والكهف • أقوال السلف والحديث",
+                            onClick = onNavigateToQuranVirtues,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "home_quran_virtues_tile"
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Row 8: المتحف والتراث الإسلامي الشامل
                         IslamicQuickServiceTile(
                             iconText = "🏛️",
                             title = "المتحف والتراث الإسلامي الشامل",
@@ -694,6 +768,132 @@ fun HomeScreen(
                             modifier = Modifier.fillMaxWidth(),
                             testTag = "home_islamic_heritage_tile"
                         )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Row 9: محراب التهاني وتكبيرات العيد المباركة
+                        IslamicQuickServiceTile(
+                            iconText = "👑",
+                            title = "محراب التهاني وتكبيرات العيد المباركة",
+                            subtitle = "تكبيرات الحرم ومصر كاملة • بطاقات مذهبة ثلاثية الأبعاد • إهداء ومشاركة",
+                            onClick = onNavigateToGreetingCards,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "home_greeting_cards_tile"
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Row 10: تنبيهات سنن الصيام والمواسم المباركة
+                        IslamicQuickServiceTile(
+                            iconText = "🌙",
+                            title = "تنبيهات سنن الصيام والمواسم المباركة",
+                            subtitle = "صيام الاثنين والخميس • الأيام البيض • رمضان وعرفة • تحكم كامل ومشاركة",
+                            onClick = onOpenOccasionsSettings,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "home_occasions_settings_tile"
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Row 11: سجل الختمات وسجدات التلاوة
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IslamicQuickServiceTile(
+                                iconText = "🏆",
+                                title = "سجل الختمات المباركة",
+                                subtitle = "كم ختمة ختمت • الـ ٣٠ جزءاً",
+                                onClick = onNavigateToKhatmahTracker,
+                                modifier = Modifier.weight(1f),
+                                testTag = "home_khatmat_service_tile"
+                            )
+                            IslamicQuickServiceTile(
+                                iconText = "۩",
+                                title = "سجدات التلاوة الـ ١٥",
+                                subtitle = "المواضع والدعاء المأثور",
+                                onClick = { showSajdahCatalogDialog = true },
+                                modifier = Modifier.weight(1f),
+                                testTag = "home_sajdahs_service_tile"
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Row 12: وقف الوالدين وإهداء الختمات المباركة
+                        IslamicQuickServiceTile(
+                            iconText = "🤲",
+                            title = "وقف الوالدين وإهداء الختمات",
+                            subtitle = "إهداء ثواب التلاوة والختمة للأموات والأحياء • شهادة إهداء ملكية",
+                            onClick = onNavigateToWaqfDedication,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "home_waqf_dedication_tile"
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Row 13: المصحف صفحة بصفحة (604) + السنن الرواتب ومنبه الأذكار
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IslamicQuickServiceTile(
+                                iconText = "📖",
+                                title = "المصحف صفحة بصفحة",
+                                subtitle = "٦٠٤ صفحة عثمانية • تظليل الآية",
+                                onClick = {
+                                    val lastSurahPage = lastRead?.let { QuranStaticData.getSurah(it.surahNumber)?.startPage } ?: 1
+                                    onNavigateToMushafPages(lastSurahPage)
+                                },
+                                modifier = Modifier.weight(1f),
+                                testTag = "home_mushaf_pages_tile"
+                            )
+                            IslamicQuickServiceTile(
+                                iconText = "🕌",
+                                title = "السنن الرواتب والمنبه",
+                                subtitle = "١٢ ركعة • أذكار بعد الصلاة",
+                                onClick = onNavigateToSunnahRawatib,
+                                modifier = Modifier.weight(1f),
+                                testTag = "home_sunnah_rawatib_tile"
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Row 14: رفيق النوم النبوي (الملك + الكرسي + خواتيم البقرة)
+                        IslamicQuickServiceTile(
+                            iconText = "🌙",
+                            title = "رفيق النوم النبوي (سورة الملك وآية الكرسي)",
+                            subtitle = "تشغيل بضغطة واحدة مع مؤقت النوم • خواتيم البقرة والمعوذات",
+                            onClick = onNavigateToSleepCompanion,
+                            modifier = Modifier.fillMaxWidth(),
+                            testTag = "home_sleep_companion_tile"
+                        )
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        // Row 15: وضع الحفظ والمراجعة الذكي + حاسبة الزكاة والصدقات
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            IslamicQuickServiceTile(
+                                iconText = "🧠",
+                                title = "وضع الحفظ الذكي",
+                                subtitle = "تكرار النطاق وإخفاء الآيات",
+                                onClick = onNavigateToHifz,
+                                modifier = Modifier.weight(1f),
+                                testTag = "home_hifz_tile"
+                            )
+                            IslamicQuickServiceTile(
+                                iconText = "💰",
+                                title = "حاسبة الزكاة",
+                                subtitle = "المال والذهب والنصاب",
+                                onClick = onNavigateToZakat,
+                                modifier = Modifier.weight(1f),
+                                testTag = "home_zakat_tile"
+                            )
+                        }
 
                         Spacer(modifier = Modifier.height(10.dp))
 
@@ -904,6 +1104,120 @@ fun HomeScreen(
                 }
             }
 
+            // 1.2. TWIN HERO CARDS: SAVED STOPS (قائمة الحفظ ومواضع القراءة) & KHATMAH TRACKER (سجل الختمات)
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Twin Card 1: مواضع القراءة وقائمة الحفظ
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(onClick = onNavigateToBookmarks)
+                            .testTag("home_saved_stops_twin_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        border = CardDefaults.outlinedCardBorder()
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(text = "📌", fontSize = 20.sp)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = QuranGold.copy(alpha = 0.15f)
+                                ) {
+                                    Text(
+                                        text = "${allReadingProgress.size} سورة",
+                                        fontFamily = TajawalFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = QuranGold,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "مواضع الوقوف والحفظ",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "استئناف السور التي قرأت بها فوراً",
+                                fontFamily = TajawalFontFamily,
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    // Twin Card 2: سجل وإحصائيات الختمات
+                    Card(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clickable(onClick = onNavigateToKhatmahTracker)
+                            .testTag("home_khatmah_tracker_twin_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.surface
+                        ),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, QuranGold.copy(alpha = 0.4f))
+                    ) {
+                        Column(modifier = Modifier.padding(12.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(text = "🏆", fontSize = 20.sp)
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = IslamicGreen.copy(alpha = 0.15f)
+                                ) {
+                                    Text(
+                                        text = "${(khatmahState.progressPercent * 100).toInt()}%",
+                                        fontFamily = TajawalFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = IslamicGreen,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "سجل الختمات القرآنية",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "${formatArabicNumber(khatmahState.completedKhatmatCount)} ختمات • الـ ٣٠ جزءاً",
+                                fontFamily = TajawalFontFamily,
+                                fontSize = 10.sp,
+                                color = QuranGold,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+
             // 1.5. DAILY WIRD REMINDER HERO CARD
             item {
                 DailyWirdCard(
@@ -1050,6 +1364,25 @@ fun HomeScreen(
             ContentProtectionWarningDialog(
                 onDismissRequest = { showProtectionDialog = false },
                 targetItemName = "القرآن الكريم والأذكار النبوية"
+            )
+        }
+
+        if (showSajdahCatalogDialog) {
+            AllSajdahsCatalogDialog(
+                onDismiss = { showSajdahCatalogDialog = false },
+                onNavigateToAyah = { surahNum, ayahNum ->
+                    onNavigateToReader(surahNum, ayahNum)
+                }
+            )
+        }
+
+        if (showSleepTimerDialog) {
+            SleepTimerSelectionDialog(
+                sleepTimerState = sleepTimerState,
+                onSelectMinutes = { mins -> viewModel.startSleepTimer(mins) },
+                onSelectEndOfSurah = { viewModel.setSleepTimerEndOfSurah() },
+                onCancelTimer = { viewModel.cancelSleepTimer() },
+                onDismiss = { showSleepTimerDialog = false }
             )
         }
     }

@@ -632,6 +632,22 @@ private fun MonumentCard(
                         modifier = Modifier.padding(8.dp)
                     )
                 }
+
+                Spacer(modifier = Modifier.height(10.dp))
+
+                val context = LocalContext.current
+                val monumentShareText = buildString {
+                    append("🏛️ ${monument.iconEmoji} ${monument.nameArabic}\n")
+                    append("📍 الموقع: ${monument.location}\n")
+                    append("✨ الأهمية والمكانة: ${monument.significance}\n\n")
+                    append("📖 ${monument.holyVersesOrHadith}\n")
+                }
+                com.example.ui.components.RoyalShareActionRow(
+                    context = context,
+                    shareContent = monumentShareText,
+                    title = "معلم إسلامي عريق: ${monument.nameArabic}",
+                    testTagPrefix = "monument_share_${monument.id}"
+                )
             }
         }
     }
@@ -803,6 +819,22 @@ private fun SahabaHeroCard(hero: SahabaHero) {
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val context = LocalContext.current
+            val heroShareText = buildString {
+                append("⚔️ ${hero.iconEmoji} ${hero.nameArabic} - ${hero.titleArabic}\n")
+                append("📜 مقولته الخالدة: ${hero.famousQuoteOrHadith}\n\n")
+                append("🛡️ بطولاته: ${hero.epicFeats}\n\n")
+                append("💡 العبرة والدروس: ${hero.moralAndHeroism}\n")
+            }
+            com.example.ui.components.RoyalShareActionRow(
+                context = context,
+                shareContent = heroShareText,
+                title = "سيرة الصحابي الجليل: ${hero.nameArabic}",
+                testTagPrefix = "sahaba_share_${hero.id}"
+            )
         }
     }
 }
@@ -1106,7 +1138,23 @@ private fun RelicDetailDialog(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val context = LocalContext.current
+                val relicShare = buildString {
+                    append("🏺 من الآثار النبوية الشريفة: ${relic.nameArabic}\n")
+                    append("📍 مكان الحفظ: ${relic.location} - ${relic.cityCountry}\n")
+                    append("📜 الوصف: ${relic.description}\n\n")
+                    append("✨ التوثيق والروايات: ${relic.authenticNarrations}\n")
+                }
+                com.example.ui.components.RoyalShareActionRow(
+                    context = context,
+                    shareContent = relicShare,
+                    title = "أثر نبوي شريف: ${relic.nameArabic}",
+                    testTagPrefix = "relic_dialog_share_${relic.id}"
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Button(
                     onClick = onDismiss,
@@ -1188,7 +1236,23 @@ private fun MonumentDetailDialog(
                 Text(text = "روائع العمارة الإسلامية:", fontFamily = TajawalFontFamily, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                 Text(text = monument.architecturalHighlights, fontFamily = TajawalFontFamily, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
-                Spacer(modifier = Modifier.height(16.dp))
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val context = LocalContext.current
+                val monumentDetailShare = buildString {
+                    append("🏛️ ${monument.iconEmoji} ${monument.nameArabic}\n")
+                    append("📍 الموقع والعهد: ${monument.location} - ${monument.era}\n")
+                    append("✨ الأهمية الروحية: ${monument.significance}\n\n")
+                    append("🕌 روائع العمارة: ${monument.architecturalHighlights}\n")
+                }
+                com.example.ui.components.RoyalShareActionRow(
+                    context = context,
+                    shareContent = monumentDetailShare,
+                    title = "معلم إسلامي: ${monument.nameArabic}",
+                    testTagPrefix = "monument_dialog_share_${monument.id}"
+                )
+
+                Spacer(modifier = Modifier.height(14.dp))
 
                 Button(
                     onClick = onDismiss,

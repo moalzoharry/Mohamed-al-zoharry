@@ -31,6 +31,12 @@ interface QuranAyahDao {
     @Query("SELECT * FROM quran_ayahs WHERE pageNumber = :pageNumber ORDER BY surahNumber ASC, ayahNumber ASC")
     fun getAyahsForPage(pageNumber: Int): Flow<List<QuranAyahEntity>>
 
+    @Query("SELECT * FROM quran_ayahs WHERE pageNumber = :pageNumber ORDER BY surahNumber ASC, ayahNumber ASC")
+    suspend fun getAyahsForPageSync(pageNumber: Int): List<QuranAyahEntity>
+
+    @Query("SELECT pageNumber FROM quran_ayahs WHERE surahNumber = :surahNumber AND ayahNumber = :ayahNumber LIMIT 1")
+    suspend fun getPageForAyah(surahNumber: Int, ayahNumber: Int): Int?
+
     @Query("SELECT COUNT(*) FROM quran_ayahs WHERE surahNumber = :surahNumber")
     suspend fun getAyahCountForSurah(surahNumber: Int): Int
 
