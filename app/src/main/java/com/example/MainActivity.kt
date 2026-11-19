@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -230,10 +231,7 @@ class MainActivity : ComponentActivity() {
             }
 
             val activeAdhanOverlayPrayer by viewModel.activeAdhanOverlayPrayer.collectAsState()
-            val prayerSchedule by viewModel.prayerSchedule.collectAsState()
-            val selectedMuezzin by viewModel.selectedMuezzin.collectAsState()
-            val customMuezzin by viewModel.customMuezzin.collectAsState()
-            val adhanPlayerState by viewModel.adhanPlayerState.collectAsState()
+            val homeListState = rememberLazyListState()
 
             // RTL support for authentic Arabic Quranic experience
             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
@@ -274,6 +272,7 @@ class MainActivity : ComponentActivity() {
                             is QuranScreen.Home -> {
                                 HomeScreen(
                                     viewModel = viewModel,
+                                    listState = homeListState,
                                     onNavigateToReader = { surahNum, ayahNum ->
                                         viewModel.loadSurah(surahNum, ayahNum)
                                         screenStack = screenStack + QuranScreen.Reader(surahNum, ayahNum)
@@ -666,6 +665,10 @@ class MainActivity : ComponentActivity() {
 
                         // Full-screen Islamic Adhan Overlay with Prayer Wallpaper & Actions
                         activeAdhanOverlayPrayer?.let { prayerType ->
+                            val prayerSchedule by viewModel.prayerSchedule.collectAsState()
+                            val selectedMuezzin by viewModel.selectedMuezzin.collectAsState()
+                            val customMuezzin by viewModel.customMuezzin.collectAsState()
+                            val adhanPlayerState by viewModel.adhanPlayerState.collectAsState()
                             AdhanLiveOverlayScreen(
                                 prayerType = prayerType,
                                 schedule = prayerSchedule,

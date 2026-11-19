@@ -31,6 +31,12 @@ object LockScreenPrayerManager {
     private const val PREFS_NAME = "prayer_bar_prefs"
     private const val KEY_ENABLED = "lock_screen_prayer_bar_enabled"
 
+    @Volatile
+    private var channelCreated = false
+
+    @Volatile
+    private var lastNotificationSignature: String = ""
+
     fun isEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .getBoolean(KEY_ENABLED, true)
@@ -43,11 +49,13 @@ object LockScreenPrayerManager {
             .apply()
 
         if (!enabled) {
+            lastNotificationSignature = ""
             cancel(context)
         }
     }
 
     private fun createNotificationChannel(context: Context) {
+        if (channelCreated) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
@@ -61,6 +69,7 @@ object LockScreenPrayerManager {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.createNotificationChannel(channel)
         }
+        channelCreated = true
     }
 
     fun update(
@@ -72,15 +81,24 @@ object LockScreenPrayerManager {
     ) {
         if (!isEnabled(context)) return
 
-        createNotificationChannel(context)
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-
         val next = schedule.nextPrayer
         val nextTitle = next?.type?.titleArabic ?: "الصلاة القادمة"
         val nextTime = next?.timeFormatted12h ?: ""
-        val countdown = schedule.countdownFormatted
+        // Strip seconds so SystemUI NotificationManager isn't spammed every 1 second
+        val countdownRaw = schedule.countdownFormatted
+        val countdownMinuteOnly = if (countdownRaw.count { it == ':' } >= 2) {
+            countdownRaw.substringBeforeLast(":")
+        } else {
+            countdownRaw
+        }
+        val signature = "$nextTitle|$nextTime|$countdownMinuteOnly|${schedule.cityName}|$lastReadSurah:$lastReadAyah"
+        if (signature == lastNotificationSignature) return
+        lastNotificationSignature = signature
 
-        val mainTitle = "🕌 صلاة $nextTitle ($nextTime) • متبقي: $countdown"
+        createNotificationChannel(context)
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+
+        val mainTitle = "🕌 صلاة $nextTitle ($nextTime) • متبقي: $countdownMinuteOnly"
         val shortSummary = "📍 ${schedule.cityName} • ${schedule.dateHijriFormatted}"
 
         // Build 5 prayers line

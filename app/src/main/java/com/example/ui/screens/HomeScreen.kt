@@ -14,7 +14,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -132,6 +134,7 @@ fun HomeScreen(
     onCheckUpdates: () -> Unit = {},
     onOpenSettings: () -> Unit,
     onOpenAbout: () -> Unit = {},
+    listState: LazyListState = rememberLazyListState(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -141,20 +144,17 @@ fun HomeScreen(
     val allReadingProgress by viewModel.allReadingProgress.collectAsState()
     val khatmahState by viewModel.khatmahState.collectAsState()
     var showSajdahCatalogDialog by remember { mutableStateOf(false) }
-    val audioState by viewModel.audioPlayerState.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val wirdReminder by viewModel.dailyWirdReminder.collectAsState()
     val periodicDhikrReminder by viewModel.periodicDhikrReminder.collectAsState()
-    val prayerSchedule by viewModel.prayerSchedule.collectAsState()
-    var selectedTabIndex by remember { mutableIntStateOf(0) }
-    var filterQuery by remember { mutableStateOf("") }
+    val selectedTabIndex by viewModel.homeSelectedTabIndex.collectAsState()
+    val filterQuery by viewModel.homeFilterQuery.collectAsState()
     var showReciterSheet by remember { mutableStateOf(false) }
     val reciterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showWirdSheet by remember { mutableStateOf(false) }
     val wirdSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showPeriodicDhikrSheet by remember { mutableStateOf(false) }
     val periodicDhikrSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val sleepTimerState by viewModel.sleepTimerState.collectAsState()
     var showSleepTimerDialog by remember { mutableStateOf(false) }
 
     val filteredSurahs = remember(surahs, filterQuery) {
@@ -329,6 +329,8 @@ fun HomeScreen(
             )
         },
         bottomBar = {
+            val audioState by viewModel.audioPlayerState.collectAsState()
+            val sleepTimerState by viewModel.sleepTimerState.collectAsState()
             AudioBottomPlayer(
                 state = audioState,
                 onTogglePlayPause = { viewModel.audioPlayer.togglePlayPause() },
@@ -343,8 +345,10 @@ fun HomeScreen(
         },
         modifier = modifier.testTag("home_screen")
     ) { paddingValues ->
-        val wallpaperPrefs = remember { context.getSharedPreferences("islamic_wallpaper_prefs", Context.MODE_PRIVATE) }
-        val presetWpId = wallpaperPrefs.getString("preset_wallpaper_id", null)
+        val presetWpId = remember {
+            context.getSharedPreferences("islamic_wallpaper_prefs", Context.MODE_PRIVATE)
+                .getString("preset_wallpaper_id", null)
+        }
 
         Box(
             modifier = Modifier
@@ -368,6 +372,7 @@ fun HomeScreen(
                 )
             }
             LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize()
             ) {
             // 0. INTRODUCTORY CARD: DEDICATION & PRAYER FOR LIVING AND DECEASED MUSLIMS & RECITING AL-FATIHAH
@@ -512,10 +517,12 @@ fun HomeScreen(
             }
 
             // 0.45. MUSLIM MUNA UPCOMING PRAYER TICKER / REMINDER TAB
-            item {
+            item(key = "upcoming_prayer_bar") {
+                val prayerSchedule by viewModel.prayerSchedule.collectAsState()
+                val muezzin by viewModel.selectedMuezzin.collectAsState()
                 MuslimMunaUpcomingPrayerBar(
                     schedule = prayerSchedule,
-                    muezzinName = viewModel.selectedMuezzin.collectAsState().value.nameArabic,
+                    muezzinName = muezzin.nameArabic,
                     onOpenLiveAdhan = { prayerType ->
                         viewModel.openAdhanOverlay(prayerType)
                     },
@@ -528,7 +535,8 @@ fun HomeScreen(
             }
 
             // 0.5. LIVE PRAYER COUNTDOWN & ADHAN CARD
-            item {
+            item(key = "prayer_countdown_card") {
+                val prayerSchedule by viewModel.prayerSchedule.collectAsState()
                 PrayerCountdownCard(
                     schedule = prayerSchedule,
                     onClick = onNavigateToPrayerTimes
@@ -1232,10 +1240,10 @@ fun HomeScreen(
             }
 
             // 2. SEARCH / FILTER SURAHS INPUT
-            item {
+            item(key = "filter_surah_input") {
                 OutlinedTextField(
                     value = filterQuery,
-                    onValueChange = { filterQuery = it },
+                    onValueChange = { viewModel.homeFilterQuery.value = it },
                     placeholder = {
                         Text(
                             text = "ابحث عن اسم السورة أو رقمها...",
@@ -1264,7 +1272,7 @@ fun HomeScreen(
             }
 
             // 3. TABS: SURAHS VS JUZ
-            item {
+            item(key = "surah_juz_tabs") {
                 PrimaryTabRow(
                     selectedTabIndex = selectedTabIndex,
                     modifier = Modifier
@@ -1273,7 +1281,7 @@ fun HomeScreen(
                 ) {
                     Tab(
                         selected = selectedTabIndex == 0,
-                        onClick = { selectedTabIndex = 0 },
+                        onClick = { viewModel.homeSelectedTabIndex.value = 0 },
                         text = {
                             Text(
                                 text = "فهرس السور (${filteredSurahs.size})",
@@ -1285,7 +1293,7 @@ fun HomeScreen(
                     )
                     Tab(
                         selected = selectedTabIndex == 1,
-                        onClick = { selectedTabIndex = 1 },
+                        onClick = { viewModel.homeSelectedTabIndex.value = 1 },
                         text = {
                             Text(
                                 text = "فهرس الأجزاء (30 جزء)",
@@ -1377,8 +1385,9 @@ fun HomeScreen(
         }
 
         if (showSleepTimerDialog) {
+            val currentSleepTimerState by viewModel.sleepTimerState.collectAsState()
             SleepTimerSelectionDialog(
-                sleepTimerState = sleepTimerState,
+                sleepTimerState = currentSleepTimerState,
                 onSelectMinutes = { mins -> viewModel.startSleepTimer(mins) },
                 onSelectEndOfSurah = { viewModel.setSleepTimerEndOfSurah() },
                 onCancelTimer = { viewModel.cancelSleepTimer() },

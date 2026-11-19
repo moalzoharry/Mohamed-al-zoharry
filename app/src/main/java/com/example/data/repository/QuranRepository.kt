@@ -71,8 +71,9 @@ class QuranRepository(private val context: Context) {
             surahCache[1] = it
         }
 
-        // Asynchronously ensure full Quran (6,236 verses) is indexed in Room database for instant search
+        // Asynchronously ensure full Quran (6,236 verses) is indexed in Room after startup frames settle
         kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+            kotlinx.coroutines.delay(2500L)
             ensureDatabasePopulated()
         }
     }
@@ -89,15 +90,11 @@ class QuranRepository(private val context: Context) {
             val needsPopulation = totalCount < 6236 || sampleAyah == null || sampleAyah.textWithTashkeel.startsWith("﴿سورة")
 
             if (needsPopulation) {
-                val allEntities = mutableListOf<QuranAyahEntity>()
                 for (sNum in 1..114) {
                     val ayahs = loadSurahFromAssets(sNum) ?: continue
-                    allEntities.addAll(ayahs.map { QuranAyahEntity.fromAyah(it) })
-                }
-                if (allEntities.size >= 6236) {
-                    allEntities.chunked(300).forEach { chunk ->
-                        quranAyahDao.insertAyahs(chunk)
-                    }
+                    val chunk = ayahs.map { QuranAyahEntity.fromAyah(it) }
+                    quranAyahDao.insertAyahs(chunk)
+                    kotlinx.coroutines.yield()
                 }
             }
         } catch (e: Exception) {

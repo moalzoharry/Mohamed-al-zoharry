@@ -51,13 +51,13 @@ object AppUpdateManager {
      */
     fun checkForUpdates(context: Context, forceShowSimulation: Boolean = false) {
         val currentCode = getCurrentVersionCode(context)
-        // If simulated or newer version available
-        val simulatedLatestCode = 21 // Next version
-        if (forceShowSimulation || simulatedLatestCode > currentCode) {
+        if (forceShowSimulation) {
             _updateState.value = AppUpdateInfo(
-                hasUpdate = true,
-                latestVersionName = "2.1.0",
-                latestVersionCode = simulatedLatestCode,
+                hasUpdate = false,
+                latestVersionName = getCurrentVersionName(context),
+                latestVersionCode = currentCode,
+                releaseNotesArabic = "أنت تستخدم أحدث إصدار من تطبيق الفرقان بلس ✨",
+                releaseNotesEnglish = "You are on the latest version of Al-Furqan Plus ✨",
                 downloadUrl = "https://play.google.com/store/apps/details?id=${context.packageName}"
             )
         } else {

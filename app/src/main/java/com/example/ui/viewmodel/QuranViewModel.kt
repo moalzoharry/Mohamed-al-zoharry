@@ -83,6 +83,10 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
 
     val activeAdhanOverlayPrayer = MutableStateFlow<com.example.prayer.PrayerType?>(null)
 
+    // Home Index UI state (preserved across screen navigation)
+    val homeSelectedTabIndex = MutableStateFlow(0)
+    val homeFilterQuery = MutableStateFlow("")
+
     // Search state
     val searchQuery = MutableStateFlow("")
     val searchFilter = MutableStateFlow(SearchFilter.ALL)
