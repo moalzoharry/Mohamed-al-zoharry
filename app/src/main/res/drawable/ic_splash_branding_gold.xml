@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="200dp"
+    android:height="80dp"
+    android:viewportWidth="200"
+    android:viewportHeight="80">
+
+    <!-- Left & Right Golden Ornamental Flourish Lines -->
+    <path
+        android:pathData="M24,40 L76,40"
+        android:strokeWidth="1.4"
+        android:strokeColor="#B8D4AF37"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M124,40 L176,40"
+        android:strokeWidth="1.4"
+        android:strokeColor="#B8D4AF37"
+        android:strokeLineCap="round" />
+
+    <!-- Subtle Outer Diamond Accents -->
+    <path
+        android:fillColor="#FFF3C4"
+        android:pathData="M20,40 L24,36 L28,40 L24,44 Z" />
+    <path
+        android:fillColor="#FFF3C4"
+        android:pathData="M172,40 L176,36 L180,40 L176,44 Z" />
+
+    <!-- Inner Pearl Accents -->
+    <path
+        android:fillColor="#FFFDF5"
+        android:pathData="M50,37.5 A2.5,2.5 0 1,1 49.99,37.5 Z" />
+    <path
+        android:fillColor="#FFFDF5"
+        android:pathData="M150,37.5 A2.5,2.5 0 1,1 149.99,37.5 Z" />
+
+    <!-- Central 8-Point Islamic Rub El Hizb Star in Warm Champagne Gold -->
+    <path
+        android:pathData="M88,28 L112,28 L112,52 L88,52 Z"
+        android:strokeWidth="1.6"
+        android:strokeColor="#F7E29C" />
+    <path
+        android:pathData="M100,23 L117,40 L100,57 L83,40 Z"
+        android:strokeWidth="1.6"
+        android:strokeColor="#D4AF37" />
+
+    <!-- Glowing Crescent inside Center Medallion -->
+    <path
+        android:fillColor="#F7E29C"
+        android:pathData="M102.5,33.5 A7,7 0 1,0 102.5,46.5 A5.4,5.4 0 1,1 102.5,33.5 Z" />
+    <path
+        android:fillColor="#10B981"
+        android:pathData="M104.5,38 L105.7,39.8 L107.6,40 L105.7,40.8 L104.5,42.5 L103.3,40.8 L101.4,40 L103.3,39.8 Z" />
+
+    <!-- Subtle Golden Arch Beneath -->
+    <path
+        android:pathData="M62,62 Q100,54 138,62"
+        android:strokeWidth="1.1"
+        android:strokeColor="#88F7E29C"
+        android:strokeLineCap="round" />
+</vector>

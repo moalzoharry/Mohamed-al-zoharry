@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.MyApplication" parent="android:Theme.DeviceDefault.NoActionBar">
+        <item name="android:windowBackground">@drawable/bg_splash_window</item>
+        <item name="android:windowSplashScreenBackground">#082D1C</item>
+        <item name="android:windowSplashScreenIconBackgroundColor">#0F4A2F</item>
+        <item name="android:windowSplashScreenBrandingImage">@drawable/ic_splash_branding_gold</item>
+        <item name="android:windowSplashScreenAnimationDuration">250</item>
+        <item name="android:statusBarColor">#082D1C</item>
+        <item name="android:navigationBarColor">#03140C</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>

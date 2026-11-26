@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Deep Royal Emerald Gradient matching Compose SplashScreen -->
+    <item>
+        <shape android:shape="rectangle">
+            <gradient
+                android:angle="270"
+                android:centerColor="#082D1C"
+                android:endColor="#03140C"
+                android:startColor="#0F4A2F"
+                android:type="linear" />
+        </shape>
+    </item>
+
+    <!-- Subtle Golden Ambient Medallion Halo in Center -->
+    <item android:gravity="center">
+        <shape android:shape="oval">
+            <size
+                android:width="220dp"
+                android:height="220dp" />
+            <gradient
+                android:centerColor="#33D4AF37"
+                android:endColor="#00082D1C"
+                android:gradientRadius="110dp"
+                android:startColor="#4DFDE68A"
+                android:type="radial" />
+        </shape>
+    </item>
+</layer-list>
