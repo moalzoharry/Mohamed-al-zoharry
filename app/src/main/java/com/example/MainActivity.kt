@@ -14,10 +14,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -225,9 +227,21 @@ class MainActivity : ComponentActivity() {
             var showOccasionsSettingsSheet by remember { mutableStateOf(false) }
             val occasionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
             val updateInfo by AppUpdateManager.updateState.collectAsState()
+            val saveableStateHolder = rememberSaveableStateHolder()
+            var previousStackKeys by remember { mutableStateOf(emptyList<String>()) }
 
-            androidx.compose.runtime.LaunchedEffect(Unit) {
-                AppUpdateManager.checkForUpdates(this@MainActivity, forceShowSimulation = false)
+            val currentStackKeys = remember(screenStack) {
+                screenStack.mapIndexed { index, screen -> "${index}_${screen}" }
+            }
+
+            LaunchedEffect(currentStackKeys) {
+                val activeSet = currentStackKeys.toSet()
+                previousStackKeys.forEach { oldKey ->
+                    if (oldKey !in activeSet) {
+                        saveableStateHolder.removeState(oldKey)
+                    }
+                }
+                previousStackKeys = currentStackKeys
             }
 
             val activeAdhanOverlayPrayer by viewModel.activeAdhanOverlayPrayer.collectAsState()
@@ -246,7 +260,9 @@ class MainActivity : ComponentActivity() {
                         }
 
                         val onboardingPrefs = remember { getSharedPreferences("onboarding_prefs", Context.MODE_PRIVATE) }
+                        val currentStackKey = currentStackKeys.lastOrNull() ?: "0_Home"
 
+                        saveableStateHolder.SaveableStateProvider(key = currentStackKey) {
                         when (val screen = currentScreen) {
                             is QuranScreen.Splash -> {
                                 SplashScreen(
@@ -359,7 +375,7 @@ class MainActivity : ComponentActivity() {
                                         showDonationSheet = true
                                     },
                                     onCheckUpdates = {
-                                        AppUpdateManager.checkForUpdates(this@MainActivity, forceShowSimulation = true)
+                                        AppUpdateManager.checkForUpdates(this@MainActivity, userInitiated = true)
                                     },
                                     onOpenSettings = {
                                         showSettingsSheet = true
@@ -622,6 +638,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                         }
+                        }
 
                         if (showOccasionsSettingsSheet) {
                             IslamicOccasionsSettingsSheet(
@@ -656,7 +673,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
 
-                        updateInfo?.let { info ->
+                        updateInfo?.takeIf { it.hasUpdate }?.let { info ->
                             AppUpdateDialog(
                                 updateInfo = info,
                                 onDismiss = { AppUpdateManager.dismissUpdate() }

@@ -45,7 +45,10 @@ import androidx.compose.material.icons.filled.GpsFixed
 import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Mosque
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material.icons.filled.Widgets
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -82,9 +85,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import com.example.R
 import com.example.prayer.LocationDetectionResult
 import com.example.prayer.LocationHelper
+import com.example.ui.components.RoyalJeweledEmblem
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.IslamicGreen
 import com.example.ui.theme.IslamicGreenLight
@@ -196,13 +199,10 @@ fun OnboardingScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Image(
-                        painter = painterResource(id = R.drawable.app_logo_emblem),
-                        contentDescription = null,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(CircleShape)
-                            .border(1.dp, QuranGold, CircleShape)
+                    RoyalJeweledEmblem(
+                        size = 34.dp,
+                        showHalo = false,
+                        enablePulse = false
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
@@ -360,55 +360,18 @@ private fun OnboardingSlideEmblem(auraScale: Float, glowAlpha: Float) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(horizontal = 24.dp),
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Box(
-            modifier = Modifier
-                .size(170.dp)
-                .scale(auraScale),
-            contentAlignment = Alignment.Center
-        ) {
-            // Glowing Halo
-            Box(
-                modifier = Modifier
-                    .size(165.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            listOf(
-                                QuranGoldLight.copy(alpha = 0.5f * glowAlpha),
-                                IslamicGreenLight.copy(alpha = 0.2f),
-                                Color.Transparent
-                            )
-                        )
-                    )
-            )
+        RoyalJeweledEmblem(
+            size = 166.dp,
+            showHalo = true,
+            enablePulse = true
+        )
 
-            // Emblem Card
-            Surface(
-                shape = RoundedCornerShape(36.dp),
-                color = Color(0xFF0A3323),
-                modifier = Modifier
-                    .size(126.dp)
-                    .shadow(18.dp, RoundedCornerShape(36.dp), spotColor = QuranGoldLight)
-                    .border(
-                        2.5.dp,
-                        Brush.linearGradient(listOf(QuranGoldLight, QuranGold, Color(0xFFE5C065))),
-                        RoundedCornerShape(36.dp)
-                    )
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.app_logo_emblem),
-                    contentDescription = "شعار الفرقان بلس",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         Text(
             text = "الْفُرْقَان بَلَس",
@@ -434,7 +397,7 @@ private fun OnboardingSlideEmblem(auraScale: Float, glowAlpha: Float) {
             textAlign = TextAlign.Center
         )
 
-        Spacer(modifier = Modifier.height(24.dp))
+        Spacer(modifier = Modifier.height(18.dp))
 
         Surface(
             shape = RoundedCornerShape(18.dp),
@@ -443,7 +406,7 @@ private fun OnboardingSlideEmblem(auraScale: Float, glowAlpha: Float) {
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
-                modifier = Modifier.padding(18.dp),
+                modifier = Modifier.padding(16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -469,6 +432,49 @@ private fun OnboardingSlideEmblem(auraScale: Float, glowAlpha: Float) {
                     fontSize = 12.sp,
                     lineHeight = 20.sp,
                     color = Color.White.copy(alpha = 0.85f),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(12.dp))
+
+        // Reassuring Trust & Privacy Card
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = Color(0xFF0A2E1E).copy(alpha = 0.88f),
+            border = androidx.compose.foundation.BorderStroke(1.2.dp, Color(0xFF22C55E).copy(alpha = 0.55f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("onboarding_trust_reassurance_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.VerifiedUser,
+                        contentDescription = "تطبيق آمن وموثوق",
+                        tint = Color(0xFF4ADE80),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "ميثاق الأمان والطمأنينة (آمن 100%)",
+                        fontFamily = TajawalFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = Color(0xFF4ADE80)
+                    )
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    text = "التطبيق نظيف وآمن تماماً؛ لا يجمع أي بيانات شخصية، ولا يصل إلى صورك أو ملفاتك أو جهات اتصالك، ويعمل باتصالات مشفرة بالكامل لخدمة القرآن والصلاة فقط.",
+                    fontFamily = TajawalFontFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 19.sp,
+                    color = Color.White.copy(alpha = 0.88f),
                     textAlign = TextAlign.Center
                 )
             }

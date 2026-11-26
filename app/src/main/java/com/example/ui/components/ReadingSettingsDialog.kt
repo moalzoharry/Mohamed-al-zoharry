@@ -773,7 +773,7 @@ fun ReadingSettingsBottomSheet(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "تمييز لفظ الجلالة والأنبياء وآيات الشرف الكبرى",
+                                    text = "تمييز لفظ الجلالة والأنبياء و(اللهم/ربنا) وفواتح السور",
                                     fontFamily = TajawalFontFamily,
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -828,10 +828,10 @@ fun ReadingSettingsBottomSheet(
                             modifier = Modifier.weight(1f)
                         ) {
                             Text(
-                                text = "✨ اللَّهُمَّ",
+                                text = "✨ اللَّهُمَّ / رَبَّنَا",
                                 fontFamily = TajawalFontFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 color = Color(0xFFC79100),
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.padding(vertical = 4.dp)

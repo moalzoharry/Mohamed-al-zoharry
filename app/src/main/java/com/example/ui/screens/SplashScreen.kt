@@ -54,7 +54,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
+import com.example.ui.components.RoyalJeweledEmblem
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.IslamicGreen
 import com.example.ui.theme.QuranGold
@@ -139,57 +139,12 @@ fun SplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // 1. Radiant Glowing App Emblem Logo
-            Box(
-                modifier = Modifier
-                    .size(140.dp)
-                    .scale(pulseScale),
-                contentAlignment = Alignment.Center
-            ) {
-                // Outer glowing halo
-                Box(
-                    modifier = Modifier
-                        .size(136.dp)
-                        .clip(CircleShape)
-                        .background(
-                            Brush.radialGradient(
-                                listOf(
-                                    QuranGoldLight.copy(alpha = 0.45f * glowIntensity),
-                                    IslamicGreen.copy(alpha = 0.15f),
-                                    Color.Transparent
-                                )
-                            )
-                        )
-                )
-
-                // Logo container with gold border
-                Surface(
-                    shape = RoundedCornerShape(32.dp),
-                    color = Color(0xFF0A3323),
-                    modifier = Modifier
-                        .size(108.dp)
-                        .shadow(
-                            elevation = 16.dp,
-                            shape = RoundedCornerShape(32.dp),
-                            ambientColor = QuranGold,
-                            spotColor = QuranGoldLight
-                        )
-                        .border(
-                            width = 2.5.dp,
-                            brush = Brush.linearGradient(
-                                listOf(QuranGoldLight, QuranGold, Color(0xFFE5C065))
-                            ),
-                            shape = RoundedCornerShape(32.dp)
-                        )
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.app_logo_emblem),
-                        contentDescription = "شعار الفرقان بلس",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-            }
+            // 1. Radiant Glowing Animated Pearl & Jewel App Emblem Logo
+            RoyalJeweledEmblem(
+                size = 160.dp,
+                showHalo = true,
+                enablePulse = true
+            )
 
             Spacer(modifier = Modifier.height(20.dp))
 

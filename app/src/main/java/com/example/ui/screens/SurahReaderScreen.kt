@@ -134,7 +134,7 @@ fun SurahReaderScreen(
     val textColor = Color(theme.textColorHex)
     val surfaceColor = Color(theme.surfaceColorHex)
 
-    // Scroll to target ayah if requested
+    // Scroll to target ayah if requested (consume once so back-navigation keeps current scroll)
     LaunchedEffect(scrollTargetAyah, ayahs) {
         scrollTargetAyah?.let { target ->
             val index = ayahs.indexOfFirst { it.ayahNumber == target }
@@ -142,6 +142,7 @@ fun SurahReaderScreen(
                 // Offset for banner + basmalah
                 val scrollIndex = if (currentSurah?.number != 9 && currentSurah?.number != 1) index + 2 else index + 1
                 listState.animateScrollToItem(scrollIndex.coerceAtLeast(0))
+                viewModel.scrollTargetAyah.value = null
             }
         }
     }

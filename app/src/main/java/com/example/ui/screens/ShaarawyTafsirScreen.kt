@@ -51,6 +51,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -81,8 +82,8 @@ fun ShaarawyTafsirScreen(
     val context = LocalContext.current
     BackHandler { onNavigateBack() }
 
-    var searchQuery by remember { mutableStateOf("") }
-    var expandedId by remember { mutableStateOf<Int?>(1) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var expandedId by rememberSaveable { mutableStateOf<Int?>(1) }
     var showProtectionDialog by remember { mutableStateOf(false) }
 
     val filteredReflections = remember(searchQuery) {

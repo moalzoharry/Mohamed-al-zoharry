@@ -35,6 +35,7 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.VerifiedUser
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -109,15 +110,11 @@ fun AboutAppBottomSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(
-                        modifier = Modifier
-                            .size(38.dp)
-                            .clip(CircleShape)
-                            .background(QuranGold.copy(alpha = 0.2f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(text = "👑", fontSize = 18.sp)
-                    }
+                    RoyalJeweledEmblem(
+                        size = 44.dp,
+                        showHalo = false,
+                        enablePulse = true
+                    )
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
@@ -138,6 +135,54 @@ fun AboutAppBottomSheet(
 
                 IconButton(onClick = onDismissRequest) {
                     Icon(imageVector = Icons.Default.Close, contentDescription = "إغلاق")
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 0. SECURITY & PRIVACY REASSURANCE CARD (رسالة الطمأنينة للمستخدم)
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("about_trust_reassurance_card"),
+                shape = RoundedCornerShape(20.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = IslamicGreen.copy(alpha = 0.1f)
+                ),
+                border = CardDefaults.outlinedCardBorder().copy(
+                    brush = Brush.horizontalGradient(listOf(Color(0xFF16A34A), QuranGold)),
+                    width = 1.4.dp
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.VerifiedUser,
+                            contentDescription = "تطبيق موثوق وآمن",
+                            tint = Color(0xFF16A34A),
+                            modifier = Modifier.size(22.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "ميثاق الأمان والطمأنينة (آمن 100%)",
+                            fontFamily = TajawalFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp,
+                            color = Color(0xFF16A34A)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "• التطبيق خالٍ تماماً من الإعلانات وأدوات التتبع والتجسس.\n• لا يطلب ولا يصل إلى صورك أو ملفاتك الخاصة أو جهات اتصالك.\n• يعمل باتصالات مشفرة HTTPS فقط، وجميع بيانات الأذكار والختمة محفوظة على جهازك.\n• تنبيه أندرويد المعتاد عند التثبيت من خارج متجر Play هو إجراء روتيني من النظام لأي تطبيق خارجي ولا يعني وجود أي خطر.",
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 12.sp,
+                        lineHeight = 20.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
                 }
             }
 

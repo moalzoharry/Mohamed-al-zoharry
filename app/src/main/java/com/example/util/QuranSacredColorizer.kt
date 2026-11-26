@@ -8,22 +8,27 @@ import androidx.compose.ui.text.font.FontWeight
 
 object QuranSacredColorizer {
 
+    // Pre-compiled regexes for zero per-frame allocation overhead
+    private val HARAKAT_REGEX = Regex("[\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]")
+    private val ALEF_REGEX = Regex("[إأآا]")
+    private val WORD_REGEX = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF]+")
+
     // Palettes for Light & Dark reading themes
     fun getColors(isDark: Boolean): SacredColorPalette {
         return if (isDark) {
             SacredColorPalette(
-                allahColor = Color(0xFFFF5252),      // Bright Royal Crimson
-                allahummaColor = Color(0xFFFFD54F),  // 24K Radiant Gold
+                allahColor = Color(0xFFFF5252),          // Bright Royal Crimson
+                allahummaColor = Color(0xFFFFD54F),      // 24K Radiant Gold (اللهم & ربنا ومشتقاتها)
                 prophetMuhammadColor = Color(0xFF40C4FF), // Celestial Luminous Cyan
-                prophetsColor = Color(0xFF69F0AE),   // Sacred Emerald Green
+                prophetsColor = Color(0xFF69F0AE),       // Sacred Emerald Green
                 disjointedLettersColor = Color(0xFFFFB300) // Golden Amber
             )
         } else {
             SacredColorPalette(
-                allahColor = Color(0xFFD32F2F),      // Deep Crimson Red
-                allahummaColor = Color(0xFFC79100),  // Warm Imperial Gold
+                allahColor = Color(0xFFD32F2F),          // Deep Crimson Red
+                allahummaColor = Color(0xFFC79100),      // Warm Imperial Gold (اللهم & ربنا ومشتقاتها)
                 prophetMuhammadColor = Color(0xFF0288D1), // Deep Celestial Cyan
-                prophetsColor = Color(0xFF1B5E20),   // Deep Forest Emerald
+                prophetsColor = Color(0xFF1B5E20),       // Deep Forest Emerald
                 disjointedLettersColor = Color(0xFFE65100) // Deep Amber
             )
         }
@@ -40,48 +45,67 @@ object QuranSacredColorizer {
     // Normalization helper: strips diacritics and unifies alef/taa marbuta for robust matching
     private fun normalize(text: String): String {
         return text
-            .replace(Regex("[\\u064B-\\u065F\\u0670\\u06D6-\\u06ED]"), "") // Remove harakat & Quran marks
-            .replace("[إأآا]".toRegex(), "ا")
-            .replace("ى".toRegex(), "ي")
-            .replace("ة".toRegex(), "ه")
+            .replace(HARAKAT_REGEX, "")
+            .replace(ALEF_REGEX, "ا")
+            .replace("ى", "ي")
+            .replace("ة", "ه")
     }
 
+    // اللهم وربنا ومشتقاتها (Supplication & Lordship forms)
     private val ALLAHUMMA_WORDS = setOf(
         "اللهم", "فاللهم", "واللهم"
     )
 
+    private val RABBANA_WORDS = setOf(
+        "ربنا", "وربنا", "فربنا", "لربنا", "بربنا",
+        "رب", "لرب", "برب", "ورب",
+        "ربي", "وربي", "لربي", "بربي",
+        "ربك", "وربك", "فربك", "لربك", "بربك",
+        "ربكم", "وربكم", "لربكم", "بربكم",
+        "ربهم", "وربهم", "لربهم", "بربهم",
+        "ربهما", "ربهن", "ربها", "ربه", "لربه", "بربه"
+    )
+
+    // Words that in Surah Yusuf (or human-master contexts) precede "ربك/ربي/ربه" meaning human master
+    private val HUMAN_MASTER_PREV_WORDS = setOf(
+        "عند", "انه"
+    )
+
     private val ALLAH_WORDS = setOf(
-        "الله", "بالله", "والله", "فلله", "تالله", "ولله", "لله"
+        "الله", "بالله", "والله", "فالله", "فلله", "تالله", "ولله", "لله",
+        "ابالله", "افبالله", "اولله", "لاله",
+        "اله", "الهنا", "الهكم", "الهي", "الها", "الههم"
     )
 
     private val PROPHET_MUHAMMAD_WORDS = setOf(
-        "محمد", "محمدا", "محمدا", "بمحمد", "لمحمد", "احمد"
+        "محمد", "محمدا", "بمحمد", "لمحمد", "احمد"
     )
 
     private val OTHER_PROPHETS_WORDS = setOf(
-        "ابراهيم", "لابراهيم", "بابراهيم",
-        "موسي", "لموسي", "بموسي",
-        "عيسي", "لعيسي", "بعيسي",
-        "نوح", "نوحا", "لنوح",
-        "يوسف", "ليوسف",
-        "ادم", "لادم",
-        "اسماعيل", "لاسماعيل",
-        "اسحاق", "لاسحاق",
-        "يعقوب", "ليعقوب",
-        "داود", "لداود",
-        "سليمان", "لسليمان",
-        "هارون", "لهارون",
-        "زكريا",
-        "يحيي",
-        "ايوب",
-        "يونس",
-        "هود", "هودا",
-        "صالح", "صالحا",
-        "شعيب", "شعيبا",
-        "لوط", "لوطا",
-        "ادريس",
-        "الياس",
-        "اليسع"
+        "ابراهيم", "لابراهيم", "بابراهيم", "كابراهيم", "وابراهيم",
+        "موسي", "لموسي", "بموسي", "وموسي",
+        "عيسي", "لعيسي", "بعيسي", "وعيسي",
+        "نوح", "نوحا", "لنوح", "بنوح", "كنوح", "ونوح",
+        "يوسف", "ليوسف", "بيوسف", "ويوسف",
+        "ادم", "لادم", "بادم", "وادم",
+        "اسماعيل", "لاسماعيل", "واسماعيل",
+        "اسحاق", "لاسحاق", "واسحاق",
+        "يعقوب", "ليعقوب", "ويعقوب",
+        "داود", "لداود", "بداود", "وداود",
+        "سليمان", "لسليمان", "وسليمان",
+        "هارون", "لهارون", "وهارون",
+        "زكريا", "وزكريا",
+        "يحيي", "ليحيي", "ويحيي",
+        "ايوب", "بايوب", "وايوب",
+        "يونس", "بيونس", "ويونس",
+        "هود", "هودا", "وهود",
+        "صالح", "صالحا", "وصالح",
+        "شعيب", "شعيبا", "وشعيب",
+        "لوط", "لوطا", "بلوط", "كلوط", "ولوط",
+        "ادريس", "وادريس",
+        "الياس", "والياس",
+        "اليسع", "واليسع",
+        "الكفل", "والكفل"
     )
 
     // The 14 Fawatih As-Suwar / Disjointed Letters in Ayah 1 of 29 Surahs
@@ -129,8 +153,8 @@ object QuranSacredColorizer {
 
     /**
      * Builds an AnnotatedString coloring:
-     * - Allah: Royal Crimson Red
-     * - Allahumma: Imperial Gold
+     * - Allah & divine derivatives: Royal Crimson Red
+     * - Allahumma & Rabbana / Lordship supplications: Imperial Gold
      * - Prophet Muhammad (and Ahmad) ﷺ: Celestial Luminous Cyan
      * - Other Prophets: Sacred Emerald Green
      * - Disjointed Letters (Ayah 1 of 29 Surahs): Golden Amber
@@ -151,19 +175,21 @@ object QuranSacredColorizer {
         return buildAnnotatedString {
             append(rawText)
 
-            // Pattern for splitting words in Arabic text while capturing exact indices
-            val wordRegex = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF]+")
-            val matches = wordRegex.findAll(rawText)
+            val matches = WORD_REGEX.findAll(rawText).toList()
 
-            for (match in matches) {
-                val word = match.value
-                val norm = normalize(word)
+            for (i in matches.indices) {
+                val match = matches[i]
+                val norm = normalize(match.value)
+                val prevNorm = if (i > 0) normalize(matches[i - 1].value) else ""
                 val start = match.range.first
                 val end = match.range.last + 1
 
+                val isDivineRabb = RABBANA_WORDS.contains(norm) &&
+                    !(surahNumber == 12 && HUMAN_MASTER_PREV_WORDS.contains(prevNorm))
+
                 when {
-                    // 1. Allahumma
-                    ALLAHUMMA_WORDS.contains(norm) -> {
+                    // 1. Allahumma & Rabbana / Lordship derivatives
+                    ALLAHUMMA_WORDS.contains(norm) || isDivineRabb -> {
                         addStyle(
                             style = SpanStyle(
                                 color = palette.allahummaColor,
@@ -173,7 +199,7 @@ object QuranSacredColorizer {
                             end = end
                         )
                     }
-                    // 2. Allah
+                    // 2. Allah & derivatives
                     ALLAH_WORDS.contains(norm) -> {
                         addStyle(
                             style = SpanStyle(

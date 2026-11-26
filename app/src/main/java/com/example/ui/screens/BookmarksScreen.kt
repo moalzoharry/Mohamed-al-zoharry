@@ -50,6 +50,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -83,9 +84,9 @@ fun BookmarksScreen(
 
     val bookmarks by viewModel.bookmarks.collectAsState()
     val allReadingProgress by viewModel.allReadingProgress.collectAsState()
-    var currentPrimaryTab by remember { mutableIntStateOf(0) }
+    var currentPrimaryTab by rememberSaveable { mutableIntStateOf(0) }
 
-    var selectedTag by remember { mutableStateOf("الكل") }
+    var selectedTag by rememberSaveable { mutableStateOf("الكل") }
     val tags = listOf("الكل", "عام", "حفظ", "تدبر", "دعاء", "مراجعة")
 
     var editingBookmark by remember { mutableStateOf<BookmarkEntity?>(null) }

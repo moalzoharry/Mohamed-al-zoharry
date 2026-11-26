@@ -64,6 +64,7 @@ import com.example.ui.components.formatArabicNumber
 import androidx.compose.material.icons.filled.Share
 import com.example.ui.components.PrayerCountdownCard
 import com.example.ui.components.ReciterSelectionBottomSheet
+import com.example.ui.components.RoyalJeweledEmblem
 import com.example.ui.components.SleepTimerSelectionDialog
 import com.example.ui.components.DailyTadabburCard
 import androidx.compose.runtime.Composable
@@ -174,19 +175,11 @@ fun HomeScreen(
             TopAppBar(
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(QuranGold.copy(alpha = 0.2f)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "۞",
-                                fontSize = 18.sp,
-                                color = QuranGold
-                            )
-                        }
+                        RoyalJeweledEmblem(
+                            size = 42.dp,
+                            showHalo = false,
+                            enablePulse = true
+                        )
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
