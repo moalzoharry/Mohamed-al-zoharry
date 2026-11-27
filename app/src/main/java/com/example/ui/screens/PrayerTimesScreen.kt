@@ -116,6 +116,7 @@ fun PrayerTimesScreen(
     onNavigateToQibla: () -> Unit = {},
     onNavigateToAdhkar: () -> Unit = {},
     onNavigateToCustomAdhans: () -> Unit = {},
+    onNavigateToAdhanSettings: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler { onBack() }
@@ -178,6 +179,25 @@ fun PrayerTimesScreen(
             executeGpsDetection()
         } else {
             Toast.makeText(context, "يرجى منح إذن الموقع لتحديد مواقيت الصلاة تلقائياً بدقة", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val lr = viewModel.lastRead.value
+            com.example.prayer.LockScreenPrayerManager.update(
+                context = context,
+                schedule = schedule,
+                lastReadSurah = lr?.surahNumber ?: 1,
+                lastReadAyah = lr?.ayahNumber ?: 1,
+                lastReadSurahName = lr?.surahName ?: "الفاتحة",
+                forceUpdate = true
+            )
+            Toast.makeText(context, "تم تفعيل شريط الصلاة في التنبيهات وشاشة القفل بنجاح 🕌", Toast.LENGTH_SHORT).show()
+        } else {
+            Toast.makeText(context, "يرجى تفعيل الإشعارات من إعدادات النظام ليظهر شريط الصلاة", Toast.LENGTH_LONG).show()
         }
     }
 
@@ -358,6 +378,76 @@ fun PrayerTimesScreen(
                 }
             }
 
+            // 2.6. ADVANCED ADHAN SETTINGS ENTRY CARD
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .clickable { onNavigateToAdhanSettings() }
+                        .testTag("open_adhan_settings_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = IslamicGreen.copy(alpha = 0.09f)
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, IslamicGreen.copy(alpha = 0.35f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(IslamicGreen),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Settings,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "إعدادات الأذان المتقدمة",
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "التصحيحات اليدوية، حجم الصوت، الاهتزاز، اقلب للكتم، والخلفيات",
+                                    fontFamily = TajawalFontFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = IslamicGreen
+                        ) {
+                            Text(
+                                text = "تحكم كامل",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 11.sp,
+                                color = Color.White,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
             // 2.7. LOCK SCREEN PERSISTENT PRAYER BAR CARD
             item {
                 var isLockScreenBarEnabled by remember {
@@ -415,15 +505,25 @@ fun PrayerTimesScreen(
                                     isLockScreenBarEnabled = enabled
                                     com.example.prayer.LockScreenPrayerManager.setEnabled(context, enabled)
                                     if (enabled) {
-                                        val lr = viewModel.lastRead.value
-                                        com.example.prayer.LockScreenPrayerManager.update(
-                                            context,
-                                            schedule,
-                                            lr?.surahNumber ?: 1,
-                                            lr?.ayahNumber ?: 1,
-                                            lr?.surahName ?: "الفاتحة"
-                                        )
-                                        Toast.makeText(context, "تم تفعيل شريط الصلاة الدائم وشاشة القفل بنجاح 🔔", Toast.LENGTH_SHORT).show()
+                                        val needsPermission = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU &&
+                                            androidx.core.content.ContextCompat.checkSelfPermission(
+                                                context,
+                                                Manifest.permission.POST_NOTIFICATIONS
+                                            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+                                        if (needsPermission) {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        } else {
+                                            val lr = viewModel.lastRead.value
+                                            com.example.prayer.LockScreenPrayerManager.update(
+                                                context,
+                                                schedule,
+                                                lr?.surahNumber ?: 1,
+                                                lr?.ayahNumber ?: 1,
+                                                lr?.surahName ?: "الفاتحة",
+                                                forceUpdate = true
+                                            )
+                                            Toast.makeText(context, "تم تفعيل شريط الصلاة الدائم وشاشة القفل بنجاح 🔔", Toast.LENGTH_SHORT).show()
+                                        }
                                     } else {
                                         Toast.makeText(context, "تم إيقاف شريط شاشة القفل", Toast.LENGTH_SHORT).show()
                                     }

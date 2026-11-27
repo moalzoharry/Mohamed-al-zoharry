@@ -94,7 +94,8 @@ object LockScreenTasbihManager {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_quran_royal_jewel)
+            .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+            .setColor(0xFF0B6B46.toInt())
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(openPending)

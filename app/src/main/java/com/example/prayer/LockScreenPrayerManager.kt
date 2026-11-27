@@ -7,16 +7,17 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
 import com.example.R
 
 /**
  * Manages the persistent, elegant prayer bar that stays visible on the status bar
- * and lock screen, displaying the upcoming prayer countdown and quick action buttons.
+ * and lock screen, displaying a native ticking countdown to the next prayer and quick action buttons.
  */
 object LockScreenPrayerManager {
 
-    const val CHANNEL_ID = "lock_screen_prayer_bar_channel"
+    const val CHANNEL_ID = "lock_screen_prayer_bar_channel_v2"
     private const val NOTIFICATION_ID = 88001
 
     const val ACTION_OPEN_READER = "com.example.quran.ACTION_OPEN_READER"
@@ -48,10 +49,14 @@ object LockScreenPrayerManager {
             .putBoolean(KEY_ENABLED, enabled)
             .apply()
 
+        lastNotificationSignature = ""
         if (!enabled) {
-            lastNotificationSignature = ""
             cancel(context)
         }
+    }
+
+    fun resetSignature() {
+        lastNotificationSignature = ""
     }
 
     private fun createNotificationChannel(context: Context) {
@@ -59,11 +64,14 @@ object LockScreenPrayerManager {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "شريط الصلاة وشاشة القفل المضيء",
-                NotificationManager.IMPORTANCE_LOW
+                "شريط الصلاة وشاشة القفل الدائم",
+                NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "يعرض الصلاة القادمة والوقت المتبقي وأزرار سريعة للمصحف على شاشة القفل"
+                description = "يعرض الصلاة القادمة والعد التنازلي وأزرار المصحف على شاشة القفل ومنطقة التنبيهات"
                 setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
             }
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
@@ -77,31 +85,29 @@ object LockScreenPrayerManager {
         schedule: PrayerSchedule,
         lastReadSurah: Int = 1,
         lastReadAyah: Int = 1,
-        lastReadSurahName: String = "الفاتحة"
+        lastReadSurahName: String = "الفاتحة",
+        forceUpdate: Boolean = false
     ) {
         if (!isEnabled(context)) return
 
         val next = schedule.nextPrayer
         val nextTitle = next?.type?.titleArabic ?: "الصلاة القادمة"
-        val nextTime = next?.timeFormatted12h ?: ""
-        // Strip seconds so SystemUI NotificationManager isn't spammed every 1 second
-        val countdownRaw = schedule.countdownFormatted
-        val countdownMinuteOnly = if (countdownRaw.count { it == ':' } >= 2) {
-            countdownRaw.substringBeforeLast(":")
-        } else {
-            countdownRaw
-        }
-        val signature = "$nextTitle|$nextTime|$countdownMinuteOnly|${schedule.cityName}|$lastReadSurah:$lastReadAyah"
-        if (signature == lastNotificationSignature) return
+        val nextTime = next?.let {
+            if (it.timeFormattedLong.isNotEmpty()) it.timeFormattedLong else it.timeFormatted12h
+        } ?: ""
+        val nextTimestamp = next?.timestampMillis ?: 0L
+
+        val signature = "$nextTitle|$nextTime|$nextTimestamp|${schedule.cityName}|$lastReadSurah:$lastReadAyah"
+        if (!forceUpdate && signature == lastNotificationSignature) return
         lastNotificationSignature = signature
 
         createNotificationChannel(context)
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
 
-        val mainTitle = "🕌 صلاة $nextTitle ($nextTime) • متبقي: $countdownMinuteOnly"
-        val shortSummary = "📍 ${schedule.cityName} • ${schedule.dateHijriFormatted}"
+        val mainTitle = "🕌 $nextTitle في $nextTime • ${schedule.cityName}"
+        val shortSummary = "انقر لعرض أوقات الصلاة الكاملة والتسبيح"
 
-        // Build 5 prayers line
         val prayersLine = schedule.items
             .filter { it.type.hasAdhan }
             .joinToString("  |  ") { item ->
@@ -109,7 +115,6 @@ object LockScreenPrayerManager {
                 "$prefix${item.type.titleArabic}: ${item.timeFormatted12h}"
             }
 
-        // Tap notification -> opens MainActivity
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -120,7 +125,6 @@ object LockScreenPrayerManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Action 1: Resume Wird / Last read Surah
         val readerIntent = Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN_READER
             putExtra(EXTRA_TARGET_SCREEN, "reader")
@@ -135,7 +139,6 @@ object LockScreenPrayerManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Action 2: Qibla
         val qiblaIntent = Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN_QIBLA
             putExtra(EXTRA_TARGET_SCREEN, "qibla")
@@ -148,7 +151,6 @@ object LockScreenPrayerManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // Action 3: Adhkar
         val adhkarIntent = Intent(context, MainActivity::class.java).apply {
             action = ACTION_OPEN_ADHKAR
             putExtra(EXTRA_TARGET_SCREEN, "adhkar")
@@ -162,43 +164,47 @@ object LockScreenPrayerManager {
         )
 
         val bigText = StringBuilder()
-            .append("📍 المدينة: ${schedule.cityName} • التاريخ: ${schedule.dateHijriFormatted}\n")
+            .append("📍 ${schedule.cityName} • ${schedule.dateHijriFormatted}\n")
             .append(prayersLine).append("\n")
-            .append("📖 آخر موضع وقوف: سورة $lastReadSurahName (الآية $lastReadAyah)")
+            .append("📖 وردك: سورة $lastReadSurahName (آية $lastReadAyah)")
             .toString()
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_quran_royal_jewel)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+            .setColor(0xFF0B6B46.toInt())
             .setContentTitle(mainTitle)
             .setContentText(shortSummary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setContentIntent(openAppPendingIntent)
-            .setOngoing(true) // Pinned persistent status
-            .setPriority(NotificationCompat.PRIORITY_LOW) // Silent ongoing, no annoying buzz
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC) // Always show full content on lock screen!
-            .setShowWhen(false)
+            .setOngoing(true)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
-            .addAction(
-                0,
-                "📖 ورد $lastReadSurahName",
-                readerPendingIntent
-            )
-            .addAction(
-                0,
-                "🕋 القبلة",
-                qiblaPendingIntent
-            )
-            .addAction(
-                0,
-                "🤲 الأذكار",
-                adhkarPendingIntent
-            )
-            .build()
+            .addAction(0, "📖 ورد $lastReadSurahName", readerPendingIntent)
+            .addAction(0, "🕋 القبلة", qiblaPendingIntent)
+            .addAction(0, "🤲 الأذكار", adhkarPendingIntent)
+
+        AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { badge ->
+            builder.setLargeIcon(badge)
+        }
+
+        if (nextTimestamp > System.currentTimeMillis()) {
+            builder.setWhen(nextTimestamp)
+                .setShowWhen(true)
+                .setUsesChronometer(true)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                builder.setChronometerCountDown(true)
+            }
+        } else {
+            builder.setShowWhen(false)
+        }
 
         try {
-            manager.notify(NOTIFICATION_ID, notification)
+            manager.notify(NOTIFICATION_ID, builder.build())
         } catch (_: Exception) {
-            // Graceful fallback if notification permission not yet granted
+            // Permission not granted yet on Android 13+
         }
     }
 

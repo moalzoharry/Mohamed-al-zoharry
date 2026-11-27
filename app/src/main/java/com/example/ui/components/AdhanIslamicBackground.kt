@@ -32,6 +32,7 @@ import com.example.prayer.PrayerType
 @Composable
 fun AdhanIslamicBackground(
     prayerType: PrayerType,
+    wallpaperStyle: com.example.prayer.AdhanWallpaperStyle = com.example.prayer.AdhanWallpaperStyle.PRAYER_DYNAMIC,
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
@@ -46,42 +47,72 @@ fun AdhanIslamicBackground(
         label = "pulse"
     )
 
-    val gradientColors = when (prayerType) {
-        PrayerType.FAJR, PrayerType.SUNRISE -> listOf(
-            Color(0xFF091322),
-            Color(0xFF132A3E),
-            Color(0xFF1C424D),
-            Color(0xFF5E4935),
-            Color(0xFF9E6D38)
+    val gradientColors = when (wallpaperStyle) {
+        com.example.prayer.AdhanWallpaperStyle.EMERALD_HARAM -> listOf(
+            Color(0xFF041D14),
+            Color(0xFF093A27),
+            Color(0xFF0E5A3C),
+            Color(0xFF177B53),
+            Color(0xFFC9A64C)
         )
-        PrayerType.DHUHR -> listOf(
-            Color(0xFF06231A),
-            Color(0xFF0B3A2C),
-            Color(0xFF13533F),
-            Color(0xFF1E6F56),
-            Color(0xFFB58D3D)
-        )
-        PrayerType.ASR -> listOf(
-            Color(0xFF261209),
-            Color(0xFF452210),
-            Color(0xFF6B3718),
-            Color(0xFF915124),
-            Color(0xFFD99B3B)
-        )
-        PrayerType.SUNSET, PrayerType.MAGHRIB -> listOf(
-            Color(0xFF190A22),
-            Color(0xFF2D1036),
-            Color(0xFF4C153B),
-            Color(0xFF70203B),
-            Color(0xFFB54C35)
-        )
-        PrayerType.ISHA -> listOf(
+        com.example.prayer.AdhanWallpaperStyle.MAKKAH_NIGHT -> listOf(
             Color(0xFF050B14),
             Color(0xFF0A1526),
             Color(0xFF102340),
             Color(0xFF173059),
             Color(0xFFC4A252)
         )
+        com.example.prayer.AdhanWallpaperStyle.DAWN_GOLD -> listOf(
+            Color(0xFF091322),
+            Color(0xFF132A3E),
+            Color(0xFF1C424D),
+            Color(0xFF5E4935),
+            Color(0xFF9E6D38)
+        )
+        com.example.prayer.AdhanWallpaperStyle.ROSE_SUNSET -> listOf(
+            Color(0xFF190A22),
+            Color(0xFF2D1036),
+            Color(0xFF4C153B),
+            Color(0xFF70203B),
+            Color(0xFFB54C35)
+        )
+        com.example.prayer.AdhanWallpaperStyle.PRAYER_DYNAMIC -> when (prayerType) {
+            PrayerType.FAJR, PrayerType.SUNRISE -> listOf(
+                Color(0xFF091322),
+                Color(0xFF132A3E),
+                Color(0xFF1C424D),
+                Color(0xFF5E4935),
+                Color(0xFF9E6D38)
+            )
+            PrayerType.DHUHR -> listOf(
+                Color(0xFF06231A),
+                Color(0xFF0B3A2C),
+                Color(0xFF13533F),
+                Color(0xFF1E6F56),
+                Color(0xFFB58D3D)
+            )
+            PrayerType.ASR -> listOf(
+                Color(0xFF261209),
+                Color(0xFF452210),
+                Color(0xFF6B3718),
+                Color(0xFF915124),
+                Color(0xFFD99B3B)
+            )
+            PrayerType.SUNSET, PrayerType.MAGHRIB -> listOf(
+                Color(0xFF190A22),
+                Color(0xFF2D1036),
+                Color(0xFF4C153B),
+                Color(0xFF70203B),
+                Color(0xFFB54C35)
+            )
+            PrayerType.ISHA -> listOf(
+                Color(0xFF050B14),
+                Color(0xFF0A1526),
+                Color(0xFF102340),
+                Color(0xFF173059),
+                Color(0xFFC4A252)
+            )
+        }
     }
 
     Box(

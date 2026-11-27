@@ -149,6 +149,37 @@ object PrayerTimesCalculator {
         )
     }
 
+    fun applyManualOffset(
+        raw: PrayerRawTime,
+        offsetMinutes: Int,
+        timeZone: TimeZone = TimeZone.getDefault()
+    ): PrayerRawTime {
+        if (offsetMinutes == 0 || raw.timestampMillis <= 0L) return raw
+        val adjustedMillis = raw.timestampMillis + offsetMinutes * 60_000L
+        val cal = Calendar.getInstance(timeZone).apply { timeInMillis = adjustedMillis }
+        val h = cal.get(Calendar.HOUR_OF_DAY)
+        val m = cal.get(Calendar.MINUTE)
+        val time24 = String.format(Locale.US, "%02d:%02d", h, m)
+        val periodShort = if (h < 12) "ص" else "م"
+        val periodLong = if (h < 12) "صباحاً" else "مساءً"
+        val hour12 = when {
+            h == 0 -> 12
+            h > 12 -> h - 12
+            else -> h
+        }
+        val time12 = String.format(Locale.US, "%d:%02d %s", hour12, m, periodShort)
+        val time12Long = String.format(Locale.US, "%d:%02d %s", hour12, m, periodLong)
+        return PrayerRawTime(
+            hour24 = h,
+            minute = m,
+            formatted12h = time12,
+            formatted12hLong = time12Long,
+            periodArabic = periodLong,
+            formatted24h = time24,
+            timestampMillis = adjustedMillis
+        )
+    }
+
     private fun fixAngle(angle: Double): Double {
         var a = angle % 360.0
         if (a < 0.0) a += 360.0

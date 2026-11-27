@@ -108,6 +108,7 @@ fun AdhanLiveOverlayScreen(
     schedule: PrayerSchedule,
     muezzinName: String,
     isPlaying: Boolean,
+    wallpaperStyle: com.example.prayer.AdhanWallpaperStyle = com.example.prayer.AdhanWallpaperStyle.PRAYER_DYNAMIC,
     onStopAdhan: () -> Unit,
     onDismiss: () -> Unit,
     onNavigateToQibla: () -> Unit,
@@ -157,6 +158,7 @@ fun AdhanLiveOverlayScreen(
     ) {
         AdhanIslamicBackground(
             prayerType = prayerType,
+            wallpaperStyle = wallpaperStyle,
             modifier = modifier
                 .fillMaxSize()
                 .testTag("adhan_live_overlay_screen")

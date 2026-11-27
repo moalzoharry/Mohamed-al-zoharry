@@ -280,7 +280,8 @@ object PostPrayerAdhkarScheduler {
         val body = "تقبّل الله صلاة $prayerName 🤲 لا تنسَ أذكار دُبُر الصلاة (سبحان الله ٣٣، الحمد لله ٣٣، الله أكبر ٣٣، وآية الكرسي) وسنتك الراتبة!"
 
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+            .setColor(0xFF0B6B46.toInt())
             .setContentTitle("أذكار بعد صلاة $prayerName والسنن الرواتب ✨")
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))

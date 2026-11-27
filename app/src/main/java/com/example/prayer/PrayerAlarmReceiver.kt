@@ -6,8 +6,6 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.media.AudioAttributes
-import android.media.MediaPlayer
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
@@ -19,29 +17,122 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val prayerId = intent.getStringExtra(EXTRA_PRAYER_ID) ?: return
         val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
         val cityName = intent.getStringExtra(EXTRA_CITY_NAME) ?: "مدينتك"
+        val isPreAdhan = intent.getBooleanExtra(EXTRA_IS_PRE_ADHAN, false)
+        val preMinutes = intent.getIntExtra(EXTRA_PRE_MINUTES, 0)
         val alertModeStr = intent.getStringExtra(EXTRA_ALERT_MODE) ?: AdhanAlertMode.FULL_ADHAN.name
         val alertMode = try { AdhanAlertMode.valueOf(alertModeStr) } catch (_: Exception) { AdhanAlertMode.FULL_ADHAN }
 
         if (alertMode == AdhanAlertMode.MUTED) return
 
-        showPrayerNotification(context, prayerId, prayerName, cityName)
-
-        if (alertMode == AdhanAlertMode.FULL_ADHAN || alertMode == AdhanAlertMode.TAKBEER_ONLY) {
-            playAdhanAudio(context, prayerName, cityName)
+        if (isPreAdhan) {
+            showPreAdhanNotification(context, prayerId, prayerName, cityName, preMinutes)
+            PrayerAlarmScheduler.rescheduleAll(context)
+            return
         }
 
-        // Schedule automatic gentle Post-Prayer Adhkar & Sunnah Rawatib reminder
-        com.example.reminder.PostPrayerAdhkarScheduler.scheduleAfterPrayer(context, prayerId, prayerName)
+        val settings = AdhanSettingsStore.load(context)
+        val prayerType = PrayerType.values().firstOrNull { it.id == prayerId } ?: PrayerType.DHUHR
+
+        showPrayerNotification(
+            context = context,
+            prayerId = prayerId,
+            prayerName = prayerName,
+            cityName = cityName,
+            openFloatingOnTap = settings.floatingAdhanEnabled && prayerType.hasAdhan
+        )
+
+        if (prayerType.hasAdhan && (alertMode == AdhanAlertMode.FULL_ADHAN || alertMode == AdhanAlertMode.TAKBEER_ONLY)) {
+            playAdhanAudio(context, prayerType, prayerName, cityName, alertMode, settings)
+
+            if (settings.floatingAdhanEnabled) {
+                try {
+                    val overlayIntent = Intent(context, MainActivity::class.java).apply {
+                        action = ACTION_OPEN_ADHAN_OVERLAY
+                        putExtra(EXTRA_PRAYER_ID, prayerId)
+                        flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                            Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                            Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    }
+                    context.startActivity(overlayIntent)
+                } catch (_: Exception) {
+                    // On Android 10+ background activity launch restrictions, notification tap opens the overlay
+                }
+            }
+        }
+
+        if (prayerType.hasAdhan) {
+            com.example.reminder.PostPrayerAdhkarScheduler.scheduleAfterPrayer(context, prayerId, prayerName)
+        }
+
+        // Refresh lock screen & notification bar immediately to show the upcoming prayer countdown
+        try {
+            val freshSchedule = PrayerTimesRepository.buildScheduleStandalone(context)
+            LockScreenPrayerManager.update(context, freshSchedule, forceUpdate = true)
+        } catch (_: Exception) {}
 
         // Reschedule alarms for upcoming prayers
         PrayerAlarmScheduler.rescheduleAll(context)
+    }
+
+    private fun showPreAdhanNotification(
+        context: Context,
+        prayerId: String,
+        prayerName: String,
+        cityName: String,
+        preMinutes: Int
+    ) {
+        val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "prayer_pre_adhan_channel_v1"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                channelId,
+                "تنبيه الاستعداد قبل الأذان",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "ينبهك قبل دخول وقت الصلاة للاستعداد للوضوء والسنن"
+                enableVibration(true)
+            }
+            nm.createNotificationChannel(channel)
+        }
+
+        val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            ("pre_$prayerId").hashCode(),
+            openAppIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        val title = "⏳ اقترب موعد صلاة $prayerName بعد $preMinutes دقائق"
+        val body = "توقيت $cityName • بادر بالوضوء والاستعداد لعمود الدين 🕌"
+
+        val builder = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+            .setColor(0xFF0B6B46.toInt())
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+
+        AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+
+        try {
+            nm.notify(("pre_$prayerId").hashCode(), builder.build())
+        } catch (_: Exception) {}
     }
 
     private fun showPrayerNotification(
         context: Context,
         prayerId: String,
         prayerName: String,
-        cityName: String
+        cityName: String,
+        openFloatingOnTap: Boolean
     ) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "prayer_adhan_channel_v2"
@@ -54,11 +145,16 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             ).apply {
                 description = "تنبيهات مواقيت الصلاة وصوت الأذان المبارك"
                 enableVibration(true)
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
             }
             nm.createNotificationChannel(channel)
         }
 
         val openAppIntent = Intent(context, MainActivity::class.java).apply {
+            if (openFloatingOnTap) {
+                action = ACTION_OPEN_ADHAN_OVERLAY
+                putExtra(EXTRA_PRAYER_ID, prayerId)
+            }
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
@@ -71,7 +167,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val lang = com.example.util.LocalizationManager.getSavedLanguage(context)
         val notifId = prayerId.hashCode()
 
-        // 1. Done Action (تمت الصلاة)
         val doneIntent = Intent(context, com.example.reminder.NotificationActionReceiver::class.java).apply {
             action = com.example.reminder.NotificationActionReceiver.ACTION_DONE
             putExtra(com.example.reminder.NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
@@ -83,7 +178,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // 2. Dismiss Action (إغلاق التنبيه)
         val dismissIntent = Intent(context, com.example.reminder.NotificationActionReceiver::class.java).apply {
             action = com.example.reminder.NotificationActionReceiver.ACTION_DISMISS
             putExtra(com.example.reminder.NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
@@ -95,7 +189,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        // 3. Settings Action (الإعدادات)
         val settingsIntent = Intent(context, com.example.reminder.NotificationActionReceiver::class.java).apply {
             action = com.example.reminder.NotificationActionReceiver.ACTION_SETTINGS
             putExtra(com.example.reminder.NotificationActionReceiver.EXTRA_NOTIFICATION_ID, notifId)
@@ -107,18 +200,22 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, channelId)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setContentTitle(com.example.util.LocalizationManager.getPrayerNotificationTitle(lang, prayerName, cityName))
-            .setContentText(com.example.util.LocalizationManager.getPrayerNotificationBody(lang, prayerName, cityName))
+        val title = com.example.util.LocalizationManager.getPrayerNotificationTitle(lang, prayerName, cityName)
+        val body = com.example.util.LocalizationManager.getPrayerNotificationBody(lang, prayerName, cityName)
+
+        val builder = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+            .setColor(0xFF0B6B46.toInt())
+            .setContentTitle(title)
+            .setContentText(body)
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "${com.example.util.LocalizationManager.getPrayerNotificationTitle(lang, prayerName, cityName)}\n" +
-                    "${com.example.util.LocalizationManager.getPrayerNotificationBody(lang, prayerName, cityName)}\n\n" +
+                    "$title\n$body\n\n" +
                     "«اللهم رب هذه الدعوة التامة والصلاة القائمة، آت سيدنا محمداً الوسيلة والفضيلة وابعثه مقاماً محموداً الذي وعدته»"
                 )
             )
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .addAction(
@@ -136,24 +233,62 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 com.example.util.LocalizationManager.getActionSettings(lang),
                 settingsPendingIntent
             )
-            .build()
 
-        nm.notify(notifId, notification)
+        AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+
+        try {
+            nm.notify(notifId, builder.build())
+        } catch (_: Exception) {}
     }
 
-    private fun playAdhanAudio(context: Context, prayerName: String, cityName: String) {
+    private fun playAdhanAudio(
+        context: Context,
+        prayerType: PrayerType,
+        prayerName: String,
+        cityName: String,
+        alertMode: AdhanAlertMode,
+        settings: AdhanAdvancedSettings
+    ) {
         try {
             val prefs = context.getSharedPreferences("prayer_prefs", Context.MODE_PRIVATE)
             val isCustom = prefs.getBoolean("custom_muezzin_active", false)
             val customPath = prefs.getString("custom_muezzin_path", null)
             val customName = prefs.getString("custom_muezzin_name", "مؤذن مخصص من الهاتف") ?: "مؤذن مخصص"
 
-            val muezzinId = prefs.getString("selected_muezzin", AdhanMuezzin.MAKKAH.name) ?: AdhanMuezzin.MAKKAH.name
-            val muezzin = try { AdhanMuezzin.valueOf(muezzinId) } catch (_: Exception) { AdhanMuezzin.MAKKAH }
+            // Also inspect per-prayer CustomAdhanRepository
+            val perPrayerCustom = try {
+                CustomAdhanRepository(context).getAdhanForPrayer(prayerType)
+            } catch (_: Exception) {
+                null
+            }
 
-            val customFile = if (isCustom && !customPath.isNullOrEmpty()) customPath else null
-            val audioUrl = if (customFile != null) null else muezzin.audioUrl
-            val muezzinTitle = if (customFile != null) customName else muezzin.nameArabic
+            val muezzinId = prefs.getString("selected_muezzin", AdhanMuezzin.NASSER_AL_QATAMI.name)
+                ?: AdhanMuezzin.NASSER_AL_QATAMI.name
+            val baseMuezzin = try {
+                AdhanMuezzin.valueOf(muezzinId)
+            } catch (_: Exception) {
+                AdhanMuezzin.NASSER_AL_QATAMI
+            }
+
+            val resolvedMuezzin = when {
+                alertMode == AdhanAlertMode.TAKBEER_ONLY -> AdhanMuezzin.TAKBEER
+                prayerType == PrayerType.FAJR && settings.fajrDedicatedAdhan -> AdhanMuezzin.FAJR_SPECIAL
+                else -> baseMuezzin
+            }
+
+            val customFile = when {
+                alertMode == AdhanAlertMode.TAKBEER_ONLY -> null
+                isCustom && !customPath.isNullOrEmpty() -> customPath
+                perPrayerCustom != null -> perPrayerCustom.filePath
+                else -> null
+            }
+            val audioUrl = if (customFile != null) null else resolvedMuezzin.audioUrl
+            val fallbackUrls = if (customFile != null) emptyArray() else resolvedMuezzin.fallbackUrls.toTypedArray()
+            val muezzinTitle = when {
+                isCustom && !customPath.isNullOrEmpty() -> customName
+                perPrayerCustom != null -> perPrayerCustom.title
+                else -> resolvedMuezzin.nameArabic
+            }
 
             AdhanPlaybackService.start(
                 context = context,
@@ -161,6 +296,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 cityName = cityName,
                 muezzinName = muezzinTitle,
                 audioUrl = audioUrl,
+                fallbackUrls = fallbackUrls,
                 customAudioPath = customFile
             )
         } catch (_: Exception) {}
@@ -171,5 +307,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_PRAYER_NAME = "extra_prayer_name"
         const val EXTRA_CITY_NAME = "extra_city_name"
         const val EXTRA_ALERT_MODE = "extra_alert_mode"
+        const val EXTRA_IS_PRE_ADHAN = "extra_is_pre_adhan"
+        const val EXTRA_PRE_MINUTES = "extra_pre_minutes"
+        const val ACTION_OPEN_ADHAN_OVERLAY = "com.example.prayer.ACTION_OPEN_ADHAN_OVERLAY"
     }
 }

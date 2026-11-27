@@ -58,6 +58,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     val selectedCalculationMethod: StateFlow<CalculationMethod> = prayerRepository.selectedMethodFlow
     val selectedMuezzin: StateFlow<AdhanMuezzin> = prayerRepository.selectedMuezzinFlow
     val adhanPlayerState: StateFlow<AdhanPlayerState> = prayerRepository.adhanPlayer.state
+    val adhanSettings: StateFlow<com.example.prayer.AdhanAdvancedSettings> = prayerRepository.adhanSettingsFlow
 
     val allSurahs: List<SurahInfo> = QuranStaticData.surahs
 
@@ -525,12 +526,43 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         return prayerRepository.cycleAlertMode(prayer)
     }
 
+    fun setPrayerAlertEnabled(prayer: PrayerType, enabled: Boolean) {
+        prayerRepository.setPrayerAlertEnabled(prayer, enabled)
+    }
+
+    fun setPrayerAlertMode(prayer: PrayerType, mode: AdhanAlertMode) {
+        prayerRepository.setPrayerAlertMode(prayer, mode)
+    }
+
+    fun setPrayerManualOffset(prayer: PrayerType, offsetMinutes: Int) {
+        prayerRepository.setPrayerManualOffset(prayer, offsetMinutes)
+    }
+
+    fun setPrayerPreAdhanMinutes(prayer: PrayerType, minutes: Int) {
+        prayerRepository.setPrayerPreAdhanMinutes(prayer, minutes)
+    }
+
+    fun applyPreAdhanToAllPrayers(minutes: Int) {
+        prayerRepository.applyPreAdhanToAllPrayers(minutes)
+    }
+
+    fun updateAdhanSettings(transform: (com.example.prayer.AdhanAdvancedSettings) -> com.example.prayer.AdhanAdvancedSettings) {
+        val updated = prayerRepository.updateAdhanSettings(transform)
+    }
+
+    fun setAdhanVolumePercent(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        prayerRepository.updateAdhanSettings { it.copy(volumePercent = clamped) }
+        prayerRepository.adhanPlayer.updateActiveVolume(clamped)
+    }
+
     fun playMuezzinPreview(muezzin: AdhanMuezzin) {
-        prayerRepository.adhanPlayer.playMuezzin(muezzin)
+        prayerRepository.adhanPlayer.playMuezzin(muezzin, useFadeIn = false)
     }
 
     fun stopAdhanPreview() {
         prayerRepository.adhanPlayer.stop()
+        com.example.prayer.AdhanPlaybackService.stop(getApplication())
     }
 
     fun uploadCustomMuezzin(uri: android.net.Uri, displayName: String): Boolean {
@@ -548,23 +580,30 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     fun playCustomMuezzinPreview() {
         val custom = customMuezzin.value
         if (custom.filePath.isNotEmpty()) {
-            prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name)
+            prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name, useFadeIn = false)
         }
     }
 
     fun openAdhanOverlay(prayerType: PrayerType) {
         activeAdhanOverlayPrayer.value = prayerType
         val custom = customMuezzin.value
+        val adv = adhanSettings.value
         if (custom.isEnabled && custom.filePath.isNotEmpty()) {
-            prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name)
+            prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name, useFadeIn = adv.fadeInEnabled)
         } else {
-            prayerRepository.adhanPlayer.playMuezzin(selectedMuezzin.value)
+            val resolvedMuezzin = if (prayerType == PrayerType.FAJR && adv.fajrDedicatedAdhan) {
+                AdhanMuezzin.FAJR_SPECIAL
+            } else {
+                selectedMuezzin.value
+            }
+            prayerRepository.adhanPlayer.playMuezzin(resolvedMuezzin, useFadeIn = adv.fadeInEnabled)
         }
     }
 
     fun closeAdhanOverlay() {
         activeAdhanOverlayPrayer.value = null
         prayerRepository.adhanPlayer.stop()
+        com.example.prayer.AdhanPlaybackService.stop(getApplication())
     }
 
     override fun onCleared() {

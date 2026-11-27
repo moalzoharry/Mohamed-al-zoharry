@@ -12,6 +12,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 
 class PrayerTimesRepository(private val context: Context) {
 
@@ -31,6 +32,8 @@ class PrayerTimesRepository(private val context: Context) {
 
     private val _customMuezzinFlow = MutableStateFlow(loadCustomMuezzin())
     val customMuezzinFlow: StateFlow<CustomMuezzin> = _customMuezzinFlow.asStateFlow()
+
+    val adhanSettingsFlow: StateFlow<AdhanAdvancedSettings> = AdhanSettingsStore.observe(context)
 
     private val _scheduleFlow = MutableStateFlow(buildScheduleNow())
     val scheduleFlow: StateFlow<PrayerSchedule> = _scheduleFlow.asStateFlow()
@@ -69,8 +72,9 @@ class PrayerTimesRepository(private val context: Context) {
     }
 
     private fun loadMuezzin(): AdhanMuezzin {
-        val muezzinId = prefs.getString("selected_muezzin", AdhanMuezzin.MAKKAH.name) ?: AdhanMuezzin.MAKKAH.name
-        return try { AdhanMuezzin.valueOf(muezzinId) } catch (_: Exception) { AdhanMuezzin.MAKKAH }
+        val muezzinId = prefs.getString("selected_muezzin", AdhanMuezzin.NASSER_AL_QATAMI.name)
+            ?: AdhanMuezzin.NASSER_AL_QATAMI.name
+        return try { AdhanMuezzin.valueOf(muezzinId) } catch (_: Exception) { AdhanMuezzin.NASSER_AL_QATAMI }
     }
 
     private fun loadCustomMuezzin(): CustomMuezzin {
@@ -93,9 +97,7 @@ class PrayerTimesRepository(private val context: Context) {
             .putBoolean("city_is_auto_gps", city.isAutoGps)
             .apply()
 
-        _scheduleFlow.value = buildScheduleNow()
-        PrayerAlarmScheduler.rescheduleAll(context)
-        try { com.example.widget.PrayerTimesWidgetProvider.updateAllWidgets(context) } catch (_: Exception) {}
+        refreshAfterSettingChange()
     }
 
     fun setCoordinates(cityName: String, countryName: String, latitude: Double, longitude: Double) {
@@ -105,7 +107,7 @@ class PrayerTimesRepository(private val context: Context) {
             latitude = latitude,
             longitude = longitude,
             defaultMethod = _selectedMethodFlow.value,
-            timeZoneId = java.util.TimeZone.getDefault().id,
+            timeZoneId = TimeZone.getDefault().id,
             isAutoGps = false
         )
         setCity(customCity)
@@ -135,9 +137,7 @@ class PrayerTimesRepository(private val context: Context) {
     fun setCalculationMethod(method: CalculationMethod) {
         _selectedMethodFlow.value = method
         prefs.edit().putString("calc_method", method.name).apply()
-        _scheduleFlow.value = buildScheduleNow()
-        PrayerAlarmScheduler.rescheduleAll(context)
-        try { com.example.widget.PrayerTimesWidgetProvider.updateAllWidgets(context) } catch (_: Exception) {}
+        refreshAfterSettingChange()
     }
 
     fun setSelectedMuezzin(muezzin: AdhanMuezzin) {
@@ -194,149 +194,232 @@ class PrayerTimesRepository(private val context: Context) {
     }
 
     fun getAlertMode(prayer: PrayerType): AdhanAlertMode {
-        val modeStr = prefs.getString("alert_mode_${prayer.id}", AdhanAlertMode.FULL_ADHAN.name)
-        return try { AdhanAlertMode.valueOf(modeStr!!) } catch (_: Exception) { AdhanAlertMode.FULL_ADHAN }
+        return AdhanSettingsStore.getCurrent(context).configFor(prayer).alertMode
     }
 
     fun cycleAlertMode(prayer: PrayerType): AdhanAlertMode {
         val current = getAlertMode(prayer)
         val allModes = AdhanAlertMode.values()
         val next = allModes[(allModes.indexOf(current) + 1) % allModes.size]
-        prefs.edit().putString("alert_mode_${prayer.id}", next.name).apply()
-        _scheduleFlow.value = buildScheduleNow()
-        PrayerAlarmScheduler.rescheduleAll(context)
+        setPrayerAlertMode(prayer, next)
         return next
     }
 
-    fun buildScheduleNow(): PrayerSchedule {
-        val city = _selectedCityFlow.value
-        val method = _selectedMethodFlow.value
-        val tz = try {
-            java.util.TimeZone.getTimeZone(city.timeZoneId)
-        } catch (_: Exception) {
-            java.util.TimeZone.getDefault()
+    fun setPrayerAlertEnabled(prayer: PrayerType, enabled: Boolean) {
+        val nextMode = if (enabled) {
+            if (prayer.hasAdhan) AdhanAlertMode.FULL_ADHAN else AdhanAlertMode.NOTIFICATION_ONLY
+        } else {
+            AdhanAlertMode.MUTED
         }
-        val nowCal = Calendar.getInstance(tz)
-        val nowMillis = System.currentTimeMillis()
+        setPrayerAlertMode(prayer, nextMode)
+    }
 
-        // Raw prayer times for today
-        val todayRaw = PrayerTimesCalculator.calculate(city.latitude, city.longitude, nowCal, method)
+    fun setPrayerAlertMode(prayer: PrayerType, mode: AdhanAlertMode) {
+        AdhanSettingsStore.update(context) { current ->
+            val updatedMap = current.perPrayer.toMutableMap()
+            val prevCfg = current.configFor(prayer)
+            updatedMap[prayer] = prevCfg.copy(alertMode = mode)
+            current.copy(perPrayer = updatedMap)
+        }
+        refreshAfterSettingChange()
+    }
 
-        // Raw prayer times for tomorrow (used when current time is past today's Isha)
-        val tomorrowCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-        val tomorrowRaw = PrayerTimesCalculator.calculate(city.latitude, city.longitude, tomorrowCal, method)
+    fun setPrayerManualOffset(prayer: PrayerType, offsetMinutes: Int) {
+        val clamped = offsetMinutes.coerceIn(-60, 60)
+        AdhanSettingsStore.update(context) { current ->
+            val updatedMap = current.perPrayer.toMutableMap()
+            val prevCfg = current.configFor(prayer)
+            updatedMap[prayer] = prevCfg.copy(manualOffsetMinutes = clamped)
+            current.copy(perPrayer = updatedMap)
+        }
+        refreshAfterSettingChange()
+    }
 
-        // Raw prayer times for yesterday (used for interval calculation when before Fajr)
-        val yesterdayCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-        val yesterdayRaw = PrayerTimesCalculator.calculate(city.latitude, city.longitude, yesterdayCal, method)
+    fun setPrayerPreAdhanMinutes(prayer: PrayerType, minutes: Int) {
+        val clamped = minutes.coerceIn(0, 60)
+        AdhanSettingsStore.update(context) { current ->
+            val updatedMap = current.perPrayer.toMutableMap()
+            val prevCfg = current.configFor(prayer)
+            updatedMap[prayer] = prevCfg.copy(preAdhanMinutes = clamped)
+            current.copy(perPrayer = updatedMap)
+        }
+        refreshAfterSettingChange()
+    }
 
-        val orderedTypes = listOf(
-            PrayerType.FAJR,
-            PrayerType.SUNRISE,
-            PrayerType.DHUHR,
-            PrayerType.ASR,
-            PrayerType.SUNSET,
-            PrayerType.MAGHRIB,
-            PrayerType.ISHA
+    fun applyPreAdhanToAllPrayers(minutes: Int) {
+        val clamped = minutes.coerceIn(0, 60)
+        AdhanSettingsStore.update(context) { current ->
+            val updatedMap = current.perPrayer.toMutableMap()
+            AdhanSettingsStore.configurablePrayers.forEach { p ->
+                updatedMap[p] = current.configFor(p).copy(preAdhanMinutes = clamped)
+            }
+            current.copy(perPrayer = updatedMap)
+        }
+        refreshAfterSettingChange()
+    }
+
+    fun updateAdhanSettings(transform: (AdhanAdvancedSettings) -> AdhanAdvancedSettings) {
+        AdhanSettingsStore.update(context, transform)
+        refreshAfterSettingChange()
+    }
+
+    private fun refreshAfterSettingChange() {
+        _scheduleFlow.value = buildScheduleNow()
+        PrayerAlarmScheduler.rescheduleAll(context)
+        try { com.example.widget.PrayerTimesWidgetProvider.updateAllWidgets(context) } catch (_: Exception) {}
+    }
+
+    fun buildScheduleNow(): PrayerSchedule {
+        return computeSchedule(
+            context = context,
+            city = _selectedCityFlow.value,
+            method = _selectedMethodFlow.value,
+            settings = AdhanSettingsStore.getCurrent(context)
         )
+    }
 
-        // Build items for today
-        val todayItems = orderedTypes.map { type ->
-            val raw = todayRaw[type] ?: PrayerRawTime(0, 0, "--:--", "--:--", "", "--:--", 0L)
-            PrayerTimeItem(
-                type = type,
-                timeFormatted12h = raw.formatted12h,
-                timeFormattedLong = raw.formatted12hLong,
-                periodArabic = raw.periodArabic,
-                time24h = raw.formatted24h,
-                timestampMillis = raw.timestampMillis,
-                alertMode = getAlertMode(type)
+    companion object {
+        fun buildScheduleStandalone(context: Context): PrayerSchedule {
+            val prefs = context.getSharedPreferences("prayer_prefs", Context.MODE_PRIVATE)
+            val name = prefs.getString("city_name", PresetCities.defaultCity.nameArabic) ?: PresetCities.defaultCity.nameArabic
+            val country = prefs.getString("city_country", PresetCities.defaultCity.countryArabic) ?: PresetCities.defaultCity.countryArabic
+            val lat = prefs.getFloat("city_lat", PresetCities.defaultCity.latitude.toFloat()).toDouble()
+            val lng = prefs.getFloat("city_lng", PresetCities.defaultCity.longitude.toFloat()).toDouble()
+            val methodName = prefs.getString("calc_method", PresetCities.defaultCity.defaultMethod.name) ?: PresetCities.defaultCity.defaultMethod.name
+            val method = try { CalculationMethod.valueOf(methodName) } catch (_: Exception) { PresetCities.defaultCity.defaultMethod }
+            val tzId = prefs.getString("city_tz", PresetCities.defaultCity.timeZoneId) ?: PresetCities.defaultCity.timeZoneId
+            val isAutoGps = prefs.getBoolean("city_is_auto_gps", false)
+            val city = CityPreset(name, country, lat, lng, method, tzId, isAutoGps)
+            val settings = AdhanSettingsStore.load(context)
+            return computeSchedule(context, city, method, settings)
+        }
+
+        private fun computeSchedule(
+            context: Context,
+            city: CityPreset,
+            method: CalculationMethod,
+            settings: AdhanAdvancedSettings
+        ): PrayerSchedule {
+            val tz = try {
+                TimeZone.getTimeZone(city.timeZoneId)
+            } catch (_: Exception) {
+                TimeZone.getDefault()
+            }
+            val nowCal = Calendar.getInstance(tz)
+            val nowMillis = System.currentTimeMillis()
+
+            fun adjustDay(rawMap: Map<PrayerType, PrayerRawTime>): Map<PrayerType, PrayerRawTime> {
+                return rawMap.mapValues { (type, raw) ->
+                    val offsetType = if (type == PrayerType.SUNSET) PrayerType.MAGHRIB else type
+                    val offsetMin = settings.configFor(offsetType).manualOffsetMinutes
+                    PrayerTimesCalculator.applyManualOffset(raw, offsetMin, tz)
+                }
+            }
+
+            val todayRaw = adjustDay(PrayerTimesCalculator.calculate(city.latitude, city.longitude, nowCal, method))
+            val tomorrowCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+            val tomorrowRaw = adjustDay(PrayerTimesCalculator.calculate(city.latitude, city.longitude, tomorrowCal, method))
+            val yesterdayCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+            val yesterdayRaw = adjustDay(PrayerTimesCalculator.calculate(city.latitude, city.longitude, yesterdayCal, method))
+
+            val orderedTypes = listOf(
+                PrayerType.FAJR,
+                PrayerType.SUNRISE,
+                PrayerType.DHUHR,
+                PrayerType.ASR,
+                PrayerType.SUNSET,
+                PrayerType.MAGHRIB,
+                PrayerType.ISHA
+            )
+
+            val todayItems = orderedTypes.map { type ->
+                val raw = todayRaw[type] ?: PrayerRawTime(0, 0, "--:--", "--:--", "", "--:--", 0L)
+                PrayerTimeItem(
+                    type = type,
+                    timeFormatted12h = raw.formatted12h,
+                    timeFormattedLong = raw.formatted12hLong,
+                    periodArabic = raw.periodArabic,
+                    time24h = raw.formatted24h,
+                    timestampMillis = raw.timestampMillis,
+                    alertMode = settings.configFor(type).alertMode
+                )
+            }
+
+            val countdownPrayerTypes = listOf(
+                PrayerType.FAJR,
+                PrayerType.SUNRISE,
+                PrayerType.DHUHR,
+                PrayerType.ASR,
+                PrayerType.MAGHRIB,
+                PrayerType.ISHA
+            )
+
+            val timeline = mutableListOf<Pair<PrayerType, Long>>()
+            countdownPrayerTypes.forEach { t -> yesterdayRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) } }
+            countdownPrayerTypes.forEach { t -> todayRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) } }
+            countdownPrayerTypes.forEach { t -> tomorrowRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) } }
+            timeline.sortBy { it.second }
+
+            var prevPrayerTimestamp = nowMillis - 3600000L
+            var nextPrayerItem: PrayerTimeItem? = null
+            var nextPrayerTimestamp = nowMillis + 3600000L
+
+            for (i in timeline.indices) {
+                val (type, time) = timeline[i]
+                if (time > nowMillis) {
+                    nextPrayerTimestamp = time
+                    if (i > 0) {
+                        prevPrayerTimestamp = timeline[i - 1].second
+                    }
+                    val rawForNext = if (time == todayRaw[type]?.timestampMillis) todayRaw[type] else tomorrowRaw[type]
+                    nextPrayerItem = PrayerTimeItem(
+                        type = type,
+                        timeFormatted12h = rawForNext?.formatted12h ?: "",
+                        timeFormattedLong = rawForNext?.formatted12hLong ?: "",
+                        periodArabic = rawForNext?.periodArabic ?: "",
+                        time24h = rawForNext?.formatted24h ?: "",
+                        timestampMillis = time,
+                        alertMode = settings.configFor(type).alertMode,
+                        isNext = true
+                    )
+                    break
+                }
+            }
+
+            val markedTodayItems = todayItems.map { item ->
+                val isNext = item.type == nextPrayerItem?.type && item.timestampMillis == nextPrayerItem?.timestampMillis
+                val isCurrent = if (nextPrayerItem != null) {
+                    val indexInOrdered = countdownPrayerTypes.indexOf(nextPrayerItem.type)
+                    val prevType = if (indexInOrdered > 0) countdownPrayerTypes[indexInOrdered - 1] else countdownPrayerTypes.last()
+                    item.type == prevType
+                } else false
+
+                item.copy(isNext = isNext, isCurrent = isCurrent)
+            }
+
+            val remainingMillis = (nextPrayerTimestamp - nowMillis).coerceAtLeast(0L)
+            val remainingSeconds = remainingMillis / 1000L
+
+            val hours = remainingSeconds / 3600L
+            val minutes = (remainingSeconds % 3600L) / 60L
+            val seconds = remainingSeconds % 60L
+
+            val countdownFormatted = String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
+
+            val totalInterval = (nextPrayerTimestamp - prevPrayerTimestamp).coerceAtLeast(1L)
+            val elapsed = (nowMillis - prevPrayerTimestamp).coerceAtLeast(0L)
+            val progressFraction = (elapsed.toFloat() / totalInterval.toFloat()).coerceIn(0f, 1f)
+
+            return PrayerSchedule(
+                dateGregorianFormatted = PrayerTimesCalculator.formatGregorianDateArabic(nowCal),
+                dateHijriFormatted = PrayerTimesCalculator.formatHijriDateArabic(nowCal),
+                cityName = "${city.nameArabic}، ${city.countryArabic}",
+                items = markedTodayItems,
+                nextPrayer = nextPrayerItem,
+                remainingSeconds = remainingSeconds,
+                countdownFormatted = countdownFormatted,
+                progressFraction = progressFraction
             )
         }
-
-        // Determine next prayer and previous prayer for countdown & progress
-        // Only prayers with adhan or sunrise count for countdown
-        val countdownPrayerTypes = listOf(
-            PrayerType.FAJR,
-            PrayerType.SUNRISE,
-            PrayerType.DHUHR,
-            PrayerType.ASR,
-            PrayerType.MAGHRIB,
-            PrayerType.ISHA
-        )
-
-        val timeline = mutableListOf<Pair<PrayerType, Long>>()
-        countdownPrayerTypes.forEach { t ->
-            yesterdayRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) }
-        }
-        countdownPrayerTypes.forEach { t ->
-            todayRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) }
-        }
-        countdownPrayerTypes.forEach { t ->
-            tomorrowRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) }
-        }
-        timeline.sortBy { it.second }
-
-        var prevPrayerTimestamp = nowMillis - 3600000L
-        var nextPrayerItem: PrayerTimeItem? = null
-        var nextPrayerTimestamp = nowMillis + 3600000L
-
-        for (i in timeline.indices) {
-            val (type, time) = timeline[i]
-            if (time > nowMillis) {
-                nextPrayerTimestamp = time
-                if (i > 0) {
-                    prevPrayerTimestamp = timeline[i - 1].second
-                }
-                val rawForNext = if (time == todayRaw[type]?.timestampMillis) todayRaw[type] else tomorrowRaw[type]
-                nextPrayerItem = PrayerTimeItem(
-                    type = type,
-                    timeFormatted12h = rawForNext?.formatted12h ?: "",
-                    timeFormattedLong = rawForNext?.formatted12hLong ?: "",
-                    periodArabic = rawForNext?.periodArabic ?: "",
-                    time24h = rawForNext?.formatted24h ?: "",
-                    timestampMillis = time,
-                    alertMode = getAlertMode(type),
-                    isNext = true
-                )
-                break
-            }
-        }
-
-        // Mark next and current item in todayItems list
-        val markedTodayItems = todayItems.map { item ->
-            val isNext = item.type == nextPrayerItem?.type && item.timestampMillis == nextPrayerItem?.timestampMillis
-            val isCurrent = if (nextPrayerItem != null) {
-                val indexInOrdered = countdownPrayerTypes.indexOf(nextPrayerItem.type)
-                val prevType = if (indexInOrdered > 0) countdownPrayerTypes[indexInOrdered - 1] else countdownPrayerTypes.last()
-                item.type == prevType
-            } else false
-
-            item.copy(isNext = isNext, isCurrent = isCurrent)
-        }
-
-        val remainingMillis = (nextPrayerTimestamp - nowMillis).coerceAtLeast(0L)
-        val remainingSeconds = remainingMillis / 1000L
-
-        val hours = remainingSeconds / 3600L
-        val minutes = (remainingSeconds % 3600L) / 60L
-        val seconds = remainingSeconds % 60L
-
-        val countdownFormatted = String.format(Locale.US, "%02d:%02d:%02d", hours, minutes, seconds)
-
-        val totalInterval = (nextPrayerTimestamp - prevPrayerTimestamp).coerceAtLeast(1L)
-        val elapsed = (nowMillis - prevPrayerTimestamp).coerceAtLeast(0L)
-        val progressFraction = (elapsed.toFloat() / totalInterval.toFloat()).coerceIn(0f, 1f)
-
-        return PrayerSchedule(
-            dateGregorianFormatted = PrayerTimesCalculator.formatGregorianDateArabic(nowCal),
-            dateHijriFormatted = PrayerTimesCalculator.formatHijriDateArabic(nowCal),
-            cityName = "${city.nameArabic}، ${city.countryArabic}",
-            items = markedTodayItems,
-            nextPrayer = nextPrayerItem,
-            remainingSeconds = remainingSeconds,
-            countdownFormatted = countdownFormatted,
-            progressFraction = progressFraction
-        )
     }
 }

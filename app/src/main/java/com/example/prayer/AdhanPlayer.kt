@@ -7,6 +7,8 @@ import android.media.AudioManager
 import android.media.MediaPlayer
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import com.example.R
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -29,6 +31,8 @@ class AdhanPlayer(private val context: Context) {
     private var wakeLock: PowerManager.WakeLock? = null
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     private var audioFocusRequest: AudioFocusRequest? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var fadeRunnable: Runnable? = null
 
     private val _state = MutableStateFlow(AdhanPlayerState())
     val state: StateFlow<AdhanPlayerState> = _state.asStateFlow()
@@ -87,7 +91,50 @@ class AdhanPlayer(private val context: Context) {
         }
     }
 
-    fun playMuezzin(muezzin: AdhanMuezzin) {
+    private fun applyConfiguredVolume(mp: MediaPlayer, allowFadeIn: Boolean) {
+        fadeRunnable?.let { mainHandler.removeCallbacks(it) }
+        fadeRunnable = null
+        val settings = AdhanSettingsStore.getCurrent(context)
+        val targetVol = (settings.volumePercent / 100f).coerceIn(0f, 1f)
+        if (!allowFadeIn || !settings.fadeInEnabled || targetVol <= 0.08f) {
+            try { mp.setVolume(targetVol, targetVol) } catch (_: Exception) {}
+            return
+        }
+        val startVol = (targetVol * 0.12f).coerceAtLeast(0.03f)
+        try { mp.setVolume(startVol, startVol) } catch (_: Exception) {}
+        val steps = 16
+        var step = 0
+        val r = object : Runnable {
+            override fun run() {
+                val activeMp = mediaPlayer ?: return
+                step++
+                val fraction = (step.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                val v = startVol + (targetVol - startVol) * fraction
+                try {
+                    activeMp.setVolume(v, v)
+                } catch (_: Exception) {
+                    return
+                }
+                if (step < steps && (_state.value.isPlaying || _state.value.isBuffering)) {
+                    mainHandler.postDelayed(this, 450L)
+                }
+            }
+        }
+        fadeRunnable = r
+        mainHandler.postDelayed(r, 450L)
+    }
+
+    /**
+     * Dynamically adjusts volume immediately while previewing from Settings slider.
+     */
+    fun updateActiveVolume(volumePercent: Int) {
+        val v = (volumePercent / 100f).coerceIn(0f, 1f)
+        try {
+            mediaPlayer?.setVolume(v, v)
+        } catch (_: Exception) {}
+    }
+
+    fun playMuezzin(muezzin: AdhanMuezzin, useFadeIn: Boolean = false) {
         if (_state.value.isPlaying && _state.value.activeMuezzin == muezzin && !_state.value.isCustomActive) {
             stop()
             return
@@ -105,10 +152,24 @@ class AdhanPlayer(private val context: Context) {
             error = null
         )
 
+        val candidates = listOf(muezzin.audioUrl) + muezzin.fallbackUrls
+        tryCandidateUrl(muezzin, candidates, 0, useFadeIn)
+    }
+
+    private fun tryCandidateUrl(
+        muezzin: AdhanMuezzin,
+        urls: List<String>,
+        index: Int,
+        useFadeIn: Boolean
+    ) {
+        if (index >= urls.size) {
+            playLocalFallback(muezzin, useFadeIn)
+            return
+        }
         Thread {
             try {
-                val directUrl = resolveRedirectUrl(muezzin.audioUrl)
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                val directUrl = resolveRedirectUrl(urls[index])
+                mainHandler.post {
                     try {
                         val mp = MediaPlayer().apply {
                             setAudioAttributes(
@@ -120,6 +181,7 @@ class AdhanPlayer(private val context: Context) {
                             val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
                             setDataSource(context, Uri.parse(directUrl), headers)
                             setOnPreparedListener { player ->
+                                applyConfiguredVolume(player, useFadeIn)
                                 player.start()
                                 _state.value = AdhanPlayerState(
                                     isPlaying = true,
@@ -132,25 +194,25 @@ class AdhanPlayer(private val context: Context) {
                                 stop()
                             }
                             setOnErrorListener { _, _, _ ->
-                                playLocalFallback(muezzin)
+                                tryCandidateUrl(muezzin, urls, index + 1, useFadeIn)
                                 true
                             }
                         }
                         mediaPlayer = mp
                         mp.prepareAsync()
                     } catch (_: Exception) {
-                        playLocalFallback(muezzin)
+                        tryCandidateUrl(muezzin, urls, index + 1, useFadeIn)
                     }
                 }
             } catch (_: Exception) {
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    playLocalFallback(muezzin)
+                mainHandler.post {
+                    tryCandidateUrl(muezzin, urls, index + 1, useFadeIn)
                 }
             }
         }.start()
     }
 
-    fun playCustomAudio(filePathOrUri: String, displayName: String) {
+    fun playCustomAudio(filePathOrUri: String, displayName: String, useFadeIn: Boolean = false) {
         if (_state.value.isPlaying && _state.value.isCustomActive) {
             stop()
             return
@@ -184,6 +246,7 @@ class AdhanPlayer(private val context: Context) {
                     setDataSource(context, Uri.parse(filePathOrUri))
                 }
                 setOnPreparedListener { player ->
+                    applyConfiguredVolume(player, useFadeIn)
                     player.start()
                     _state.value = AdhanPlayerState(
                         isPlaying = true,
@@ -209,7 +272,7 @@ class AdhanPlayer(private val context: Context) {
             }
             mediaPlayer = mp
             mp.prepareAsync()
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             _state.value = AdhanPlayerState(
                 isPlaying = false,
                 isBuffering = false,
@@ -220,7 +283,7 @@ class AdhanPlayer(private val context: Context) {
         }
     }
 
-    private fun playLocalFallback(muezzin: AdhanMuezzin) {
+    private fun playLocalFallback(muezzin: AdhanMuezzin, useFadeIn: Boolean) {
         try {
             mediaPlayer?.release()
             mediaPlayer = null
@@ -232,6 +295,7 @@ class AdhanPlayer(private val context: Context) {
                         .setUsage(AudioAttributes.USAGE_ALARM)
                         .build()
                 )
+                applyConfiguredVolume(this, useFadeIn)
                 setOnCompletionListener {
                     stop()
                 }
@@ -244,7 +308,7 @@ class AdhanPlayer(private val context: Context) {
                 activeMuezzin = muezzin,
                 error = "تم تشغيل التكبيرات المحلية لضمان عدم الانقطاع"
             )
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             _state.value = AdhanPlayerState(
                 isPlaying = false,
                 isBuffering = false,
@@ -256,6 +320,8 @@ class AdhanPlayer(private val context: Context) {
     }
 
     fun stop() {
+        fadeRunnable?.let { mainHandler.removeCallbacks(it) }
+        fadeRunnable = null
         try {
             mediaPlayer?.stop()
             mediaPlayer?.release()

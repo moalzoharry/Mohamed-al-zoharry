@@ -158,6 +158,38 @@ fun HomeScreen(
     val periodicDhikrSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showSleepTimerDialog by remember { mutableStateOf(false) }
 
+    val homeNotificationLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            val lr = viewModel.lastRead.value
+            com.example.prayer.LockScreenPrayerManager.update(
+                context = context,
+                schedule = viewModel.prayerSchedule.value,
+                lastReadSurah = lr?.surahNumber ?: 1,
+                lastReadAyah = lr?.ayahNumber ?: 1,
+                lastReadSurahName = lr?.surahName ?: "الفاتحة",
+                forceUpdate = true
+            )
+        }
+    }
+
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+            val granted = androidx.core.content.ContextCompat.checkSelfPermission(
+                context,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                val permPrefs = context.getSharedPreferences("perm_prefs", Context.MODE_PRIVATE)
+                if (!permPrefs.getBoolean("asked_post_notifications_v1", false)) {
+                    permPrefs.edit().putBoolean("asked_post_notifications_v1", true).apply()
+                    homeNotificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+    }
+
     val filteredSurahs = remember(surahs, filterQuery) {
         if (filterQuery.isBlank()) surahs
         else {

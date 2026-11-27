@@ -35,8 +35,20 @@ enum class AdhanMuezzin(
     val nameArabic: String,
     val locationOrSheikh: String,
     val audioUrl: String,
-    val isFajrSpecial: Boolean
+    val isFajrSpecial: Boolean,
+    val fallbackUrls: List<String> = emptyList()
 ) {
+    NASSER_AL_QATAMI(
+        id = "nasser_al_qatami",
+        nameArabic = "أذان الشيخ ناصر القطامي",
+        locationOrSheikh = "صوت خاشع مؤثر (الافتراضي)",
+        audioUrl = "https://archive.org/download/adhan.notifications/Nasser_al_Qatami_Adhan.ogg",
+        isFajrSpecial = false,
+        fallbackUrls = listOf(
+            "https://archive.org/download/adhan.notifications/Nasser_al_Qatami_Adhan.mp3",
+            "https://archive.org/download/TvQuran.com__Athan/TvQuran.com__01.athan.mp3"
+        )
+    ),
     MAKKAH(
         id = "makkah",
         nameArabic = "أذان الحرم المكي الشريف",

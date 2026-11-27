@@ -95,6 +95,7 @@ sealed interface QuranScreen {
     object SleepCompanion : QuranScreen
     data class HifzMemorization(val initialSurahNumber: Int = 78) : QuranScreen
     object ZakatCalculator : QuranScreen
+    object AdhanSettings : QuranScreen
 }
 
 class MainActivity : ComponentActivity() {
@@ -133,11 +134,25 @@ class MainActivity : ComponentActivity() {
             com.example.reminder.SleepCompanionScheduler.ACTION_OPEN_SLEEP_COMPANION -> {
                 pendingScreenRoute.value = QuranScreen.SleepCompanion
             }
+            com.example.prayer.PrayerAlarmReceiver.ACTION_OPEN_ADHAN_OVERLAY -> {
+                val prayerId = intent.getStringExtra(com.example.prayer.PrayerAlarmReceiver.EXTRA_PRAYER_ID)
+                val pType = com.example.prayer.PrayerType.values().firstOrNull { it.id == prayerId }
+                    ?: com.example.prayer.PrayerType.DHUHR
+                viewModel.activeAdhanOverlayPrayer.value = pType
+                pendingScreenRoute.value = QuranScreen.PrayerTimes
+            }
         }
     }
 
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+            val adhanPlaying = com.example.prayer.AdhanPlaybackService.isServicePlaying ||
+                viewModel.adhanPlayerState.value.isPlaying
+            if (adhanPlaying && viewModel.adhanSettings.value.stopWithVolumeKeys) {
+                viewModel.stopAdhanPreview()
+                viewModel.closeAdhanOverlay()
+                return true
+            }
             if (viewModel.isVolumeKeyTasbihEnabled.value) {
                 viewModel.incrementTasbih()
                 return true
@@ -197,6 +212,13 @@ class MainActivity : ComponentActivity() {
                     intent?.action == com.example.reminder.WirdCompanionScheduler.ACTION_OPEN_WIRD -> {
                         val isEve = intent?.getBooleanExtra(com.example.reminder.WirdCompanionScheduler.EXTRA_IS_EVENING, false) ?: false
                         listOf(QuranScreen.Home, QuranScreen.MorningEveningWird(isEve))
+                    }
+                    intent?.action == com.example.prayer.PrayerAlarmReceiver.ACTION_OPEN_ADHAN_OVERLAY -> {
+                        val prayerId = intent?.getStringExtra(com.example.prayer.PrayerAlarmReceiver.EXTRA_PRAYER_ID)
+                        val pType = com.example.prayer.PrayerType.values().firstOrNull { it.id == prayerId }
+                            ?: com.example.prayer.PrayerType.DHUHR
+                        viewModel.activeAdhanOverlayPrayer.value = pType
+                        listOf(QuranScreen.Home, QuranScreen.PrayerTimes)
                     }
                     intent?.hasExtra("OPEN_ISLAMIC_OCCASION") == true -> {
                         listOf(QuranScreen.Home, QuranScreen.IslamicGreetingCards)
@@ -451,6 +473,23 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onNavigateToCustomAdhans = {
                                         screenStack = screenStack + QuranScreen.CustomAdhans
+                                    },
+                                    onNavigateToAdhanSettings = {
+                                        screenStack = screenStack + QuranScreen.AdhanSettings
+                                    }
+                                )
+                            }
+                            is QuranScreen.AdhanSettings -> {
+                                com.example.ui.screens.AdhanSettingsScreen(
+                                    viewModel = viewModel,
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    },
+                                    onOpenMuezzinSelector = {
+                                        screenStack = screenStack.dropLast(1)
+                                        if (screenStack.lastOrNull() != QuranScreen.PrayerTimes) {
+                                            screenStack = screenStack + QuranScreen.PrayerTimes
+                                        }
                                     }
                                 )
                             }
@@ -686,11 +725,48 @@ class MainActivity : ComponentActivity() {
                             val selectedMuezzin by viewModel.selectedMuezzin.collectAsState()
                             val customMuezzin by viewModel.customMuezzin.collectAsState()
                             val adhanPlayerState by viewModel.adhanPlayerState.collectAsState()
+                            val advSettings by viewModel.adhanSettings.collectAsState()
+
+                            // Flip-phone face-down to silence active overlay / preview Adhan
+                            androidx.compose.runtime.DisposableEffect(advSettings.flipToSilence, adhanPlayerState.isPlaying) {
+                                val sm = getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
+                                val accel = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
+                                var sawFaceUp = false
+                                var faceDownSince = 0L
+                                val listener = if (advSettings.flipToSilence && adhanPlayerState.isPlaying && accel != null) {
+                                    object : android.hardware.SensorEventListener {
+                                        override fun onSensorChanged(event: android.hardware.SensorEvent?) {
+                                            val z = event?.values?.getOrNull(2) ?: return
+                                            if (z > 6.5f) {
+                                                sawFaceUp = true
+                                                faceDownSince = 0L
+                                            } else if (sawFaceUp && z < -7.2f) {
+                                                val now = System.currentTimeMillis()
+                                                if (faceDownSince == 0L) faceDownSince = now
+                                                else if (now - faceDownSince >= 400L) {
+                                                    viewModel.stopAdhanPreview()
+                                                }
+                                            } else {
+                                                faceDownSince = 0L
+                                            }
+                                        }
+                                        override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) = Unit
+                                    }
+                                } else null
+                                if (listener != null && accel != null) {
+                                    sm?.registerListener(listener, accel, android.hardware.SensorManager.SENSOR_DELAY_NORMAL)
+                                }
+                                onDispose {
+                                    if (listener != null) sm?.unregisterListener(listener)
+                                }
+                            }
+
                             AdhanLiveOverlayScreen(
                                 prayerType = prayerType,
                                 schedule = prayerSchedule,
                                 muezzinName = if (customMuezzin.isEnabled && customMuezzin.filePath.isNotEmpty()) customMuezzin.name else selectedMuezzin.nameArabic,
                                 isPlaying = adhanPlayerState.isPlaying,
+                                wallpaperStyle = advSettings.wallpaperStyle,
                                 onStopAdhan = { viewModel.stopAdhanPreview() },
                                 onDismiss = { viewModel.closeAdhanOverlay() },
                                 onNavigateToQibla = {

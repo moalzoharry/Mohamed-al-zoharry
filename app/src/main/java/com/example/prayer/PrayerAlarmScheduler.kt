@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import java.util.Calendar
+import java.util.TimeZone
 
 object PrayerAlarmScheduler {
 
@@ -20,42 +21,75 @@ object PrayerAlarmScheduler {
         val methodName = prefs.getString("calc_method", CalculationMethod.EGYPTIAN.name) ?: CalculationMethod.EGYPTIAN.name
         val method = try { CalculationMethod.valueOf(methodName) } catch (_: Exception) { CalculationMethod.EGYPTIAN }
         val timeZoneId = prefs.getString("city_tz", PresetCities.defaultCity.timeZoneId) ?: PresetCities.defaultCity.timeZoneId
-        val tz = try { java.util.TimeZone.getTimeZone(timeZoneId) } catch (_: Exception) { java.util.TimeZone.getDefault() }
+        val tz = try { TimeZone.getTimeZone(timeZoneId) } catch (_: Exception) { TimeZone.getDefault() }
 
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val settings = AdhanSettingsStore.load(context)
 
-        // Compute for today and tomorrow with city timezone
         val now = System.currentTimeMillis()
         val todayCal = Calendar.getInstance(tz)
-        val todayTimes = PrayerTimesCalculator.calculate(lat, lng, todayCal, method)
+        val todayRaw = PrayerTimesCalculator.calculate(lat, lng, todayCal, method)
 
         val tomorrowCal = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-        val tomorrowTimes = PrayerTimesCalculator.calculate(lat, lng, tomorrowCal, method)
+        val tomorrowRaw = PrayerTimesCalculator.calculate(lat, lng, tomorrowCal, method)
 
-        val prayersWithAdhan = listOf(
-            PrayerType.FAJR,
-            PrayerType.DHUHR,
-            PrayerType.ASR,
-            PrayerType.MAGHRIB,
-            PrayerType.ISHA
-        )
+        for (prayer in AdhanSettingsStore.configurablePrayers) {
+            val cfg = settings.configFor(prayer)
 
-        for (prayer in prayersWithAdhan) {
-            val alertModeStr = prefs.getString("alert_mode_${prayer.id}", AdhanAlertMode.FULL_ADHAN.name)
-            val alertMode = try { AdhanAlertMode.valueOf(alertModeStr!!) } catch (_: Exception) { AdhanAlertMode.FULL_ADHAN }
-
-            if (alertMode == AdhanAlertMode.MUTED) {
-                cancelAlarm(context, prayer.id)
+            if (cfg.alertMode == AdhanAlertMode.MUTED) {
+                cancelAlarm(context, prayer.id.hashCode())
+                cancelAlarm(context, "pre_${prayer.id}".hashCode())
                 continue
             }
 
-            var targetTimeMillis = todayTimes[prayer]?.timestampMillis ?: 0L
+            val todayAdjusted = todayRaw[prayer]?.let {
+                PrayerTimesCalculator.applyManualOffset(it, cfg.manualOffsetMinutes, tz)
+            }
+            val tomorrowAdjusted = tomorrowRaw[prayer]?.let {
+                PrayerTimesCalculator.applyManualOffset(it, cfg.manualOffsetMinutes, tz)
+            }
+
+            var targetTimeMillis = todayAdjusted?.timestampMillis ?: 0L
             if (targetTimeMillis <= now) {
-                targetTimeMillis = tomorrowTimes[prayer]?.timestampMillis ?: 0L
+                targetTimeMillis = tomorrowAdjusted?.timestampMillis ?: 0L
             }
 
             if (targetTimeMillis > now) {
-                scheduleExact(context, alarmManager, prayer, cityName, alertMode, targetTimeMillis)
+                scheduleExact(
+                    context = context,
+                    alarmManager = alarmManager,
+                    requestCode = prayer.id.hashCode(),
+                    prayer = prayer,
+                    cityName = cityName,
+                    alertMode = cfg.alertMode,
+                    triggerAtMillis = targetTimeMillis,
+                    isPreAdhan = false,
+                    preMinutes = 0
+                )
+            }
+
+            // Pre-Adhan Reminder Alarm
+            if (cfg.preAdhanMinutes > 0) {
+                val preOffsetMs = cfg.preAdhanMinutes * 60_000L
+                var preTriggerMillis = (todayAdjusted?.timestampMillis ?: 0L) - preOffsetMs
+                if (preTriggerMillis <= now) {
+                    preTriggerMillis = (tomorrowAdjusted?.timestampMillis ?: 0L) - preOffsetMs
+                }
+                if (preTriggerMillis > now) {
+                    scheduleExact(
+                        context = context,
+                        alarmManager = alarmManager,
+                        requestCode = "pre_${prayer.id}".hashCode(),
+                        prayer = prayer,
+                        cityName = cityName,
+                        alertMode = cfg.alertMode,
+                        triggerAtMillis = preTriggerMillis,
+                        isPreAdhan = true,
+                        preMinutes = cfg.preAdhanMinutes
+                    )
+                }
+            } else {
+                cancelAlarm(context, "pre_${prayer.id}".hashCode())
             }
         }
     }
@@ -63,10 +97,13 @@ object PrayerAlarmScheduler {
     private fun scheduleExact(
         context: Context,
         alarmManager: AlarmManager,
+        requestCode: Int,
         prayer: PrayerType,
         cityName: String,
         alertMode: AdhanAlertMode,
-        triggerAtMillis: Long
+        triggerAtMillis: Long,
+        isPreAdhan: Boolean,
+        preMinutes: Int
     ) {
         val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
             action = "com.example.quran.ACTION_PRAYER_ALARM"
@@ -74,11 +111,13 @@ object PrayerAlarmScheduler {
             putExtra(PrayerAlarmReceiver.EXTRA_PRAYER_NAME, prayer.titleArabic)
             putExtra(PrayerAlarmReceiver.EXTRA_CITY_NAME, cityName)
             putExtra(PrayerAlarmReceiver.EXTRA_ALERT_MODE, alertMode.name)
+            putExtra(PrayerAlarmReceiver.EXTRA_IS_PRE_ADHAN, isPreAdhan)
+            putExtra(PrayerAlarmReceiver.EXTRA_PRE_MINUTES, preMinutes)
         }
 
         val pendingIntent = PendingIntent.getBroadcast(
             context,
-            prayer.id.hashCode(),
+            requestCode,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -96,19 +135,18 @@ object PrayerAlarmScheduler {
                 alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
             }
         } catch (_: Exception) {
-            // Graceful fallback
             alarmManager.set(AlarmManager.RTC_WAKEUP, triggerAtMillis, pendingIntent)
         }
     }
 
-    private fun cancelAlarm(context: Context, prayerId: String) {
+    private fun cancelAlarm(context: Context, requestCode: Int) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
             action = "com.example.quran.ACTION_PRAYER_ALARM"
         }
         val pendingIntent = PendingIntent.getBroadcast(
             context,
-            prayerId.hashCode(),
+            requestCode,
             intent,
             PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
         )
