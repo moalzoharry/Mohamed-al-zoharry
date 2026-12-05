@@ -25,6 +25,18 @@ class DailyWirdAlarmReceiver : BroadcastReceiver() {
                     DailyWirdScheduler.schedule(context, reminder)
                 }
             }
+            NotificationPolicyManager.ACTION_PERSISTENT_WAQIAH -> {
+                if (NotificationPolicyManager.getCurrent(context).persistentWaqiahEnabled) {
+                    NotificationPolicyManager.showPersistentWaqiahNotification(context, isTest = false)
+                    NotificationPolicyManager.schedulePersistentSurahReminders(context)
+                }
+            }
+            NotificationPolicyManager.ACTION_PERSISTENT_KAHF -> {
+                if (NotificationPolicyManager.getCurrent(context).persistentKahfFridayEveEnabled) {
+                    NotificationPolicyManager.showPersistentKahfNotification(context, isTest = false)
+                    NotificationPolicyManager.schedulePersistentSurahReminders(context)
+                }
+            }
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             "android.intent.action.QUICKBOOT_POWERON" -> {
@@ -33,6 +45,8 @@ class DailyWirdAlarmReceiver : BroadcastReceiver() {
                     Log.d("DailyWirdAlarmReceiver", "Restoring daily wird alarm after reboot...")
                     DailyWirdScheduler.schedule(context, reminder)
                 }
+                NotificationPolicyManager.schedulePersistentSurahReminders(context)
+                com.example.prayer.PrayerAlarmScheduler.rescheduleAll(context)
             }
         }
     }

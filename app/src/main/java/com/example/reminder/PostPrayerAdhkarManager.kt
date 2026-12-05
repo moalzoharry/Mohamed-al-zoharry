@@ -279,7 +279,7 @@ object PostPrayerAdhkarScheduler {
 
         val body = "تقبّل الله صلاة $prayerName 🤲 لا تنسَ أذكار دُبُر الصلاة (سبحان الله ٣٣، الحمد لله ٣٣، الله أكبر ٣٣، وآية الكرسي) وسنتك الراتبة!"
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
             .setColor(0xFF0B6B46.toInt())
             .setContentTitle("أذكار بعد صلاة $prayerName والسنن الرواتب ✨")
@@ -290,10 +290,12 @@ object PostPrayerAdhkarScheduler {
             .setContentIntent(openAdhkarPending)
             .addAction(android.R.drawable.ic_menu_agenda, "أذكار بعد الصلاة 📿", openAdhkarPending)
             .addAction(android.R.drawable.ic_menu_today, "السنن الرواتب 🕌", openRawatibPending)
-            .build()
+
+        com.example.prayer.AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+        NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)
 
         try {
-            NotificationManagerCompat.from(context).notify(7300 + prayerName.hashCode(), notification)
+            NotificationManagerCompat.from(context).notify(7300 + prayerName.hashCode(), builder.build())
         } catch (_: SecurityException) {}
     }
 }

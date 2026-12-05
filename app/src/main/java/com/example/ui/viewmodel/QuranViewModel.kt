@@ -59,6 +59,8 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     val selectedMuezzin: StateFlow<AdhanMuezzin> = prayerRepository.selectedMuezzinFlow
     val adhanPlayerState: StateFlow<AdhanPlayerState> = prayerRepository.adhanPlayer.state
     val adhanSettings: StateFlow<com.example.prayer.AdhanAdvancedSettings> = prayerRepository.adhanSettingsFlow
+    val cachedMuezzinIds: StateFlow<Set<String>> = com.example.prayer.AdhanAudioCacheManager.cachedMuezzinIds
+    val downloadingMuezzinIds: StateFlow<Set<String>> = com.example.prayer.AdhanAudioCacheManager.downloadingMuezzinIds
 
     val allSurahs: List<SurahInfo> = QuranStaticData.surahs
 
@@ -557,7 +559,11 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playMuezzinPreview(muezzin: AdhanMuezzin) {
-        prayerRepository.adhanPlayer.playMuezzin(muezzin, useFadeIn = false)
+        prayerRepository.adhanPlayer.playMuezzin(muezzin, useFadeIn = false, isPreview = true)
+    }
+
+    fun downloadMuezzinOffline(muezzin: AdhanMuezzin) {
+        com.example.prayer.AdhanAudioCacheManager.prefetchAsync(getApplication(), muezzin)
     }
 
     fun stopAdhanPreview() {
@@ -580,7 +586,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     fun playCustomMuezzinPreview() {
         val custom = customMuezzin.value
         if (custom.filePath.isNotEmpty()) {
-            prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name, useFadeIn = false)
+            prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name, useFadeIn = false, isPreview = true)
         }
     }
 
@@ -589,14 +595,14 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         val custom = customMuezzin.value
         val adv = adhanSettings.value
         if (custom.isEnabled && custom.filePath.isNotEmpty()) {
-            prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name, useFadeIn = adv.fadeInEnabled)
+            prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name, useFadeIn = adv.fadeInEnabled, isPreview = false)
         } else {
             val resolvedMuezzin = if (prayerType == PrayerType.FAJR && adv.fajrDedicatedAdhan) {
                 AdhanMuezzin.FAJR_SPECIAL
             } else {
                 selectedMuezzin.value
             }
-            prayerRepository.adhanPlayer.playMuezzin(resolvedMuezzin, useFadeIn = adv.fadeInEnabled)
+            prayerRepository.adhanPlayer.playMuezzin(resolvedMuezzin, useFadeIn = adv.fadeInEnabled, isPreview = false)
         }
     }
 

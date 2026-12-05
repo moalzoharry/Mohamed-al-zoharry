@@ -33,6 +33,10 @@ class AdhanPlayer(private val context: Context) {
     private var audioFocusRequest: AudioFocusRequest? = null
     private val mainHandler = Handler(Looper.getMainLooper())
     private var fadeRunnable: Runnable? = null
+    private var prepareTimeoutRunnable: Runnable? = null
+
+    @Volatile
+    private var playbackSessionId: Long = 0L
 
     private val _state = MutableStateFlow(AdhanPlayerState())
     val state: StateFlow<AdhanPlayerState> = _state.asStateFlow()
@@ -54,11 +58,43 @@ class AdhanPlayer(private val context: Context) {
         wakeLock = null
     }
 
-    private fun requestFocus() {
-        val audioAttributes = AudioAttributes.Builder()
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-            .setUsage(AudioAttributes.USAGE_ALARM)
+    private fun resolveAudioUsage(isPreview: Boolean): Int {
+        if (isPreview) {
+            return AudioAttributes.USAGE_MEDIA
+        }
+        val settings = AdhanSettingsStore.getCurrent(context)
+        if (settings.smartAudioStreamSafety) {
+            val alarmVol = try {
+                audioManager.getStreamVolume(AudioManager.STREAM_ALARM)
+            } catch (_: Exception) {
+                1
+            }
+            if (alarmVol == 0) {
+                return AudioAttributes.USAGE_MEDIA
+            }
+        }
+        return AudioAttributes.USAGE_ALARM
+    }
+
+    private fun buildAudioAttributes(usage: Int): AudioAttributes {
+        val contentType = if (usage == AudioAttributes.USAGE_MEDIA) {
+            AudioAttributes.CONTENT_TYPE_MUSIC
+        } else {
+            AudioAttributes.CONTENT_TYPE_SPEECH
+        }
+        return AudioAttributes.Builder()
+            .setContentType(contentType)
+            .setUsage(usage)
             .build()
+    }
+
+    private fun requestFocus(usage: Int) {
+        val audioAttributes = buildAudioAttributes(usage)
+        val legacyStream = if (usage == AudioAttributes.USAGE_MEDIA) {
+            AudioManager.STREAM_MUSIC
+        } else {
+            AudioManager.STREAM_ALARM
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE)
@@ -76,7 +112,7 @@ class AdhanPlayer(private val context: Context) {
             @Suppress("DEPRECATION")
             audioManager.requestAudioFocus(
                 { focus -> if (focus == AudioManager.AUDIOFOCUS_LOSS) stop() },
-                AudioManager.STREAM_ALARM,
+                legacyStream,
                 AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_EXCLUSIVE
             )
         }
@@ -95,14 +131,14 @@ class AdhanPlayer(private val context: Context) {
         fadeRunnable?.let { mainHandler.removeCallbacks(it) }
         fadeRunnable = null
         val settings = AdhanSettingsStore.getCurrent(context)
-        val targetVol = (settings.volumePercent / 100f).coerceIn(0f, 1f)
-        if (!allowFadeIn || !settings.fadeInEnabled || targetVol <= 0.08f) {
+        val targetVol = (settings.volumePercent / 100f).coerceIn(0.05f, 1f)
+        if (!allowFadeIn || !settings.fadeInEnabled || targetVol <= 0.1f) {
             try { mp.setVolume(targetVol, targetVol) } catch (_: Exception) {}
             return
         }
-        val startVol = (targetVol * 0.12f).coerceAtLeast(0.03f)
+        val startVol = (targetVol * 0.14f).coerceAtLeast(0.05f)
         try { mp.setVolume(startVol, startVol) } catch (_: Exception) {}
-        val steps = 16
+        val steps = 14
         var step = 0
         val r = object : Runnable {
             override fun run() {
@@ -134,15 +170,21 @@ class AdhanPlayer(private val context: Context) {
         } catch (_: Exception) {}
     }
 
-    fun playMuezzin(muezzin: AdhanMuezzin, useFadeIn: Boolean = false) {
+    fun playMuezzin(
+        muezzin: AdhanMuezzin,
+        useFadeIn: Boolean = false,
+        isPreview: Boolean = true
+    ) {
         if (_state.value.isPlaying && _state.value.activeMuezzin == muezzin && !_state.value.isCustomActive) {
             stop()
             return
         }
 
         stop()
+        val session = playbackSessionId
+        val usage = resolveAudioUsage(isPreview)
         acquireWakeLock()
-        requestFocus()
+        requestFocus(usage)
 
         _state.value = AdhanPlayerState(
             isPlaying = false,
@@ -152,75 +194,164 @@ class AdhanPlayer(private val context: Context) {
             error = null
         )
 
-        val candidates = listOf(muezzin.audioUrl) + muezzin.fallbackUrls
-        tryCandidateUrl(muezzin, candidates, 0, useFadeIn)
+        // 1. Check offline local cache first for zero-latency playback!
+        val cachedFile = AdhanAudioCacheManager.getCachedFileIfValid(context, muezzin.id)
+        if (cachedFile != null) {
+            playLocalFileForMuezzin(cachedFile, muezzin, useFadeIn, usage, session)
+            return
+        }
+
+        // 2. Kick off background caching for offline reliability next time
+        AdhanAudioCacheManager.prefetchAsync(context, muezzin)
+
+        // 3. Stream verified candidate URLs with a strict 4.5s timeout per URL
+        Thread {
+            if (session != playbackSessionId) return@Thread
+            val candidates = AdhanAudioCacheManager.buildCandidateUrls(muezzin)
+            mainHandler.post {
+                if (session == playbackSessionId) {
+                    tryCandidateUrl(muezzin, candidates, 0, useFadeIn, usage, session)
+                }
+            }
+        }.start()
+    }
+
+    private fun playLocalFileForMuezzin(
+        file: File,
+        muezzin: AdhanMuezzin,
+        useFadeIn: Boolean,
+        usage: Int,
+        session: Long
+    ) {
+        if (session != playbackSessionId) return
+        try {
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(buildAudioAttributes(usage))
+                setDataSource(context, Uri.fromFile(file))
+                setOnPreparedListener { player ->
+                    if (session != playbackSessionId) {
+                        try { player.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    cancelPrepareTimeout()
+                    applyConfiguredVolume(player, useFadeIn)
+                    player.start()
+                    _state.value = AdhanPlayerState(
+                        isPlaying = true,
+                        isBuffering = false,
+                        activeMuezzin = muezzin,
+                        isCustomActive = false
+                    )
+                }
+                setOnCompletionListener {
+                    if (session == playbackSessionId) stop()
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (session == playbackSessionId) {
+                        playLocalFallback(muezzin, useFadeIn, usage, session)
+                    }
+                    true
+                }
+            }
+            mediaPlayer = mp
+            mp.prepareAsync()
+        } catch (_: Exception) {
+            playLocalFallback(muezzin, useFadeIn, usage, session)
+        }
     }
 
     private fun tryCandidateUrl(
         muezzin: AdhanMuezzin,
         urls: List<String>,
         index: Int,
-        useFadeIn: Boolean
+        useFadeIn: Boolean,
+        usage: Int,
+        session: Long
     ) {
+        if (session != playbackSessionId) return
         if (index >= urls.size) {
-            playLocalFallback(muezzin, useFadeIn)
+            playLocalFallback(muezzin, useFadeIn, usage, session)
             return
         }
         Thread {
-            try {
-                val directUrl = resolveRedirectUrl(urls[index])
-                mainHandler.post {
-                    try {
-                        val mp = MediaPlayer().apply {
-                            setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .build()
-                            )
-                            val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
-                            setDataSource(context, Uri.parse(directUrl), headers)
-                            setOnPreparedListener { player ->
-                                applyConfiguredVolume(player, useFadeIn)
-                                player.start()
-                                _state.value = AdhanPlayerState(
-                                    isPlaying = true,
-                                    isBuffering = false,
-                                    activeMuezzin = muezzin,
-                                    isCustomActive = false
-                                )
-                            }
-                            setOnCompletionListener {
-                                stop()
-                            }
-                            setOnErrorListener { _, _, _ ->
-                                tryCandidateUrl(muezzin, urls, index + 1, useFadeIn)
-                                true
-                            }
-                        }
-                        mediaPlayer = mp
-                        mp.prepareAsync()
-                    } catch (_: Exception) {
-                        tryCandidateUrl(muezzin, urls, index + 1, useFadeIn)
-                    }
-                }
+            val directUrl = try {
+                AdhanAudioCacheManager.resolveWorkingAudioUrl(urls[index])
             } catch (_: Exception) {
-                mainHandler.post {
-                    tryCandidateUrl(muezzin, urls, index + 1, useFadeIn)
+                null
+            }
+            mainHandler.post {
+                if (session != playbackSessionId) return@post
+                if (directUrl == null) {
+                    tryCandidateUrl(muezzin, urls, index + 1, useFadeIn, usage, session)
+                    return@post
+                }
+                try {
+                    try { mediaPlayer?.release() } catch (_: Exception) {}
+                    mediaPlayer = null
+
+                    val mp = MediaPlayer().apply {
+                        setAudioAttributes(buildAudioAttributes(usage))
+                        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
+                        setDataSource(context, Uri.parse(directUrl), headers)
+                        setOnPreparedListener { player ->
+                            if (session != playbackSessionId) {
+                                try { player.release() } catch (_: Exception) {}
+                                return@setOnPreparedListener
+                            }
+                            cancelPrepareTimeout()
+                            applyConfiguredVolume(player, useFadeIn)
+                            player.start()
+                            _state.value = AdhanPlayerState(
+                                isPlaying = true,
+                                isBuffering = false,
+                                activeMuezzin = muezzin,
+                                isCustomActive = false
+                            )
+                        }
+                        setOnCompletionListener {
+                            if (session == playbackSessionId) stop()
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            if (session == playbackSessionId) {
+                                cancelPrepareTimeout()
+                                tryCandidateUrl(muezzin, urls, index + 1, useFadeIn, usage, session)
+                            }
+                            true
+                        }
+                    }
+                    mediaPlayer = mp
+                    schedulePrepareTimeout(4500L) {
+                        if (session == playbackSessionId && !_state.value.isPlaying) {
+                            try { mp.release() } catch (_: Exception) {}
+                            if (mediaPlayer === mp) mediaPlayer = null
+                            tryCandidateUrl(muezzin, urls, index + 1, useFadeIn, usage, session)
+                        }
+                    }
+                    mp.prepareAsync()
+                } catch (_: Exception) {
+                    cancelPrepareTimeout()
+                    tryCandidateUrl(muezzin, urls, index + 1, useFadeIn, usage, session)
                 }
             }
         }.start()
     }
 
-    fun playCustomAudio(filePathOrUri: String, displayName: String, useFadeIn: Boolean = false) {
+    fun playCustomAudio(
+        filePathOrUri: String,
+        displayName: String,
+        useFadeIn: Boolean = false,
+        isPreview: Boolean = true
+    ) {
         if (_state.value.isPlaying && _state.value.isCustomActive) {
             stop()
             return
         }
 
         stop()
+        val session = playbackSessionId
+        val usage = resolveAudioUsage(isPreview)
         acquireWakeLock()
-        requestFocus()
+        requestFocus(usage)
 
         _state.value = AdhanPlayerState(
             isPlaying = false,
@@ -233,12 +364,7 @@ class AdhanPlayer(private val context: Context) {
 
         try {
             val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .build()
-                )
+                setAudioAttributes(buildAudioAttributes(usage))
                 val file = File(filePathOrUri)
                 if (file.exists()) {
                     setDataSource(context, Uri.fromFile(file))
@@ -246,6 +372,10 @@ class AdhanPlayer(private val context: Context) {
                     setDataSource(context, Uri.parse(filePathOrUri))
                 }
                 setOnPreparedListener { player ->
+                    if (session != playbackSessionId) {
+                        try { player.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
                     applyConfiguredVolume(player, useFadeIn)
                     player.start()
                     _state.value = AdhanPlayerState(
@@ -257,16 +387,18 @@ class AdhanPlayer(private val context: Context) {
                     )
                 }
                 setOnCompletionListener {
-                    stop()
+                    if (session == playbackSessionId) stop()
                 }
                 setOnErrorListener { _, _, _ ->
-                    _state.value = AdhanPlayerState(
-                        isPlaying = false,
-                        isBuffering = false,
-                        error = "تعذر تشغيل الملف الصوتي المخصص"
-                    )
-                    releaseWakeLock()
-                    abandonFocus()
+                    if (session == playbackSessionId) {
+                        _state.value = AdhanPlayerState(
+                            isPlaying = false,
+                            isBuffering = false,
+                            error = "تعذر تشغيل الملف الصوتي المخصص"
+                        )
+                        releaseWakeLock()
+                        abandonFocus()
+                    }
                     true
                 }
             }
@@ -283,31 +415,47 @@ class AdhanPlayer(private val context: Context) {
         }
     }
 
-    private fun playLocalFallback(muezzin: AdhanMuezzin, useFadeIn: Boolean) {
+    private fun playLocalFallback(
+        muezzin: AdhanMuezzin,
+        useFadeIn: Boolean,
+        usage: Int,
+        session: Long
+    ) {
+        if (session != playbackSessionId) return
+        cancelPrepareTimeout()
         try {
-            mediaPlayer?.release()
+            try { mediaPlayer?.release() } catch (_: Exception) {}
             mediaPlayer = null
 
-            val mp = MediaPlayer.create(context, R.raw.adhan_takbeer)?.apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .setUsage(AudioAttributes.USAGE_ALARM)
-                        .build()
-                )
-                applyConfiguredVolume(this, useFadeIn)
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(buildAudioAttributes(usage))
+                val afd = context.resources.openRawResourceFd(R.raw.adhan_takbeer)
+                setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+                setOnPreparedListener { player ->
+                    if (session != playbackSessionId) {
+                        try { player.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    applyConfiguredVolume(player, useFadeIn)
+                    player.start()
+                    _state.value = AdhanPlayerState(
+                        isPlaying = true,
+                        isBuffering = false,
+                        activeMuezzin = muezzin,
+                        error = "تم تشغيل التكبيرات المحلية لضمان عدم الانقطاع"
+                    )
+                }
                 setOnCompletionListener {
-                    stop()
+                    if (session == playbackSessionId) stop()
+                }
+                setOnErrorListener { _, _, _ ->
+                    if (session == playbackSessionId) stop()
+                    true
                 }
             }
             mediaPlayer = mp
-            mp?.start()
-            _state.value = AdhanPlayerState(
-                isPlaying = true,
-                isBuffering = false,
-                activeMuezzin = muezzin,
-                error = "تم تشغيل التكبيرات المحلية لضمان عدم الانقطاع"
-            )
+            mp.prepareAsync()
         } catch (_: Exception) {
             _state.value = AdhanPlayerState(
                 isPlaying = false,
@@ -319,11 +467,27 @@ class AdhanPlayer(private val context: Context) {
         }
     }
 
+    private fun schedulePrepareTimeout(delayMs: Long, onTimeout: () -> Unit) {
+        cancelPrepareTimeout()
+        val r = Runnable { onTimeout() }
+        prepareTimeoutRunnable = r
+        mainHandler.postDelayed(r, delayMs)
+    }
+
+    private fun cancelPrepareTimeout() {
+        prepareTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        prepareTimeoutRunnable = null
+    }
+
     fun stop() {
+        playbackSessionId++
+        cancelPrepareTimeout()
         fadeRunnable?.let { mainHandler.removeCallbacks(it) }
         fadeRunnable = null
         try {
             mediaPlayer?.stop()
+        } catch (_: Exception) {}
+        try {
             mediaPlayer?.release()
         } catch (_: Exception) {}
         mediaPlayer = null
@@ -343,31 +507,5 @@ class AdhanPlayer(private val context: Context) {
 
     fun release() {
         stop()
-    }
-
-    private fun resolveRedirectUrl(rawUrl: String): String {
-        var currentUrl = rawUrl
-        var redirectCount = 0
-        while (redirectCount < 5) {
-            try {
-                val connection = java.net.URL(currentUrl).openConnection() as java.net.HttpURLConnection
-                connection.instanceFollowRedirects = false
-                connection.connectTimeout = 5000
-                connection.readTimeout = 5000
-                connection.requestMethod = "HEAD"
-                connection.setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)")
-                val responseCode = connection.responseCode
-                if (responseCode in 300..399) {
-                    val location = connection.getHeaderField("Location") ?: break
-                    currentUrl = location
-                    redirectCount++
-                } else {
-                    break
-                }
-            } catch (_: Exception) {
-                break
-            }
-        }
-        return currentUrl
     }
 }

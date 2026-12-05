@@ -2,14 +2,19 @@ package com.example.ui.screens
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
-import android.location.Geocoder
-import android.location.LocationManager
+import android.content.ContextWrapper
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -130,6 +135,12 @@ fun PrayerTimesScreen(
     val customMuezzin by viewModel.customMuezzin.collectAsState()
     val activeAdhanOverlayPrayer by viewModel.activeAdhanOverlayPrayer.collectAsState()
     val adhanPlayerState by viewModel.adhanPlayerState.collectAsState()
+    val cachedMuezzinIds by viewModel.cachedMuezzinIds.collectAsState()
+    val downloadingMuezzinIds by viewModel.downloadingMuezzinIds.collectAsState()
+
+    var audioDiagnostics by remember {
+        mutableStateOf(com.example.prayer.AdhanAudioCacheManager.getSystemAudioDiagnostics(context))
+    }
 
     var showMuezzinSheet by remember { mutableStateOf(false) }
     val muezzinSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -141,6 +152,8 @@ fun PrayerTimesScreen(
     val methodSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     var isDetectingLocation by remember { mutableStateOf(false) }
+    var awaitingLocationSettingsReturn by remember { mutableStateOf(false) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val executeGpsDetection: () -> Unit = {
         isDetectingLocation = true
@@ -163,10 +176,37 @@ fun PrayerTimesScreen(
                 }
                 is LocationDetectionResult.Error -> {
                     Toast.makeText(context, result.messageArabic, Toast.LENGTH_LONG).show()
+                    when (result.reason) {
+                        com.example.prayer.LocationErrorReason.PERMISSION_DENIED -> {
+                            awaitingLocationSettingsReturn = true
+                            LocationHelper.openAppLocationPermissionSettings(context)
+                        }
+                        com.example.prayer.LocationErrorReason.GPS_DISABLED -> {
+                            awaitingLocationSettingsReturn = true
+                            LocationHelper.openGpsSettings(context)
+                        }
+                        else -> Unit
+                    }
                 }
             }
             isDetectingLocation = false
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                audioDiagnostics = com.example.prayer.AdhanAudioCacheManager.getSystemAudioDiagnostics(context)
+                if (awaitingLocationSettingsReturn) {
+                    awaitingLocationSettingsReturn = false
+                    if (LocationHelper.hasLocationPermission(context)) {
+                        executeGpsDetection()
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     // Permission launcher for GPS
@@ -178,7 +218,13 @@ fun PrayerTimesScreen(
         if (fineGranted || coarseGranted) {
             executeGpsDetection()
         } else {
-            Toast.makeText(context, "يرجى منح إذن الموقع لتحديد مواقيت الصلاة تلقائياً بدقة", Toast.LENGTH_LONG).show()
+            Toast.makeText(
+                context,
+                "جاري فتح صفحة أذونات التطبيق لتفعيل إذن الموقع تلقائياً 📍",
+                Toast.LENGTH_LONG
+            ).show()
+            awaitingLocationSettingsReturn = true
+            LocationHelper.openAppLocationPermissionSettings(context)
         }
     }
 
@@ -205,12 +251,30 @@ fun PrayerTimesScreen(
         if (LocationHelper.hasLocationPermission(context)) {
             executeGpsDetection()
         } else {
-            locationPermissionLauncher.launch(
-                arrayOf(
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION
+            val permPrefs = context.getSharedPreferences("perm_prefs", Context.MODE_PRIVATE)
+            val askedBefore = permPrefs.getBoolean("asked_location_once", false)
+            val activity = context.findHostActivity()
+            val canShowRationale = activity != null && (
+                ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_FINE_LOCATION) ||
+                    ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.ACCESS_COARSE_LOCATION)
                 )
-            )
+            if (!askedBefore || canShowRationale) {
+                permPrefs.edit().putBoolean("asked_location_once", true).apply()
+                locationPermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION
+                    )
+                )
+            } else {
+                Toast.makeText(
+                    context,
+                    "جاري نقلك مباشرة إلى أذونات التطبيق لتفعيل الموقع 📍",
+                    Toast.LENGTH_LONG
+                ).show()
+                awaitingLocationSettingsReturn = true
+                LocationHelper.openAppLocationPermissionSettings(context)
+            }
         }
     }
 
@@ -304,16 +368,79 @@ fun PrayerTimesScreen(
 
             // 2. ACTIVE MUEZZIN BANNER CARD
             item {
+                val isSelectedCached = cachedMuezzinIds.contains(selectedMuezzin.id)
+                val isSelectedDownloading = downloadingMuezzinIds.contains(selectedMuezzin.id)
                 AdhanMuezzinBannerCard(
                     selectedMuezzin = selectedMuezzin,
                     isPlaying = adhanPlayerState.isPlaying,
                     isBuffering = adhanPlayerState.isBuffering,
+                    isCachedOffline = isSelectedCached,
+                    isDownloadingOffline = isSelectedDownloading,
+                    errorMessage = adhanPlayerState.error,
                     onPlayPause = {
                         if (adhanPlayerState.isPlaying) viewModel.stopAdhanPreview()
                         else viewModel.playMuezzinPreview(selectedMuezzin)
                     },
+                    onDownloadOffline = {
+                        viewModel.downloadMuezzinOffline(selectedMuezzin)
+                    },
                     onChangeMuezzin = { showMuezzinSheet = true }
                 )
+            }
+
+            // 2.1. SYSTEM AUDIO VOLUME DIAGNOSTIC BANNER (if Phone Alarm stream is muted!)
+            if (audioDiagnostics.isAlarmSilent || audioDiagnostics.isMediaSilent) {
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                            .testTag("alarm_volume_warning_card"),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFFEF3C7)),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B))
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp)) {
+                            Text(
+                                text = if (audioDiagnostics.isAlarmSilent) {
+                                    "🔇 تنبيه هام: مستوى صوت المنبه في الهاتف مكتوم (0%)"
+                                } else {
+                                    "🔇 مستوى صوت الوسائط في الهاتف مكتوم (0%)"
+                                },
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = Color(0xFF78350F)
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = "لضمان سماع صوت المؤذن بوضوح عند وقت الصلاة وعند التجربة، ارفع مستوى صوت المنبه والوسائط في الهاتف.",
+                                fontFamily = TajawalFontFamily,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = Color(0xFF92400E)
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Button(
+                                onClick = {
+                                    com.example.prayer.AdhanAudioCacheManager.showSystemAlarmVolumePanel(context)
+                                    audioDiagnostics = com.example.prayer.AdhanAudioCacheManager.getSystemAudioDiagnostics(context)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB45309)),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("open_system_alarm_volume_button")
+                            ) {
+                                Text(
+                                    text = "رفع صوت المنبه في الهاتف 🔊",
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
             }
 
             // 2.5. QUICK ACTIONS: QIBLA COMPASS & AFTER-PRAYER ADHKAR
@@ -564,6 +691,91 @@ fun PrayerTimesScreen(
                 }
             }
 
+            // 3.5. DAILY YEAR-ROUND IMSAK TIME CARD (الإمساك اليومي للصائم)
+            item {
+                val imsakActive = schedule.imsakMode != com.example.prayer.ImsakReminderMode.OFF
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 5.dp)
+                        .clickable { onNavigateToAdhanSettings() }
+                        .testTag("prayer_daily_imsak_card"),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = QuranGold.copy(alpha = 0.11f)
+                    ),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, QuranGold.copy(alpha = 0.45f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(QuranGold.copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(text = "🍽️", fontSize = 18.sp)
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "إمساك الصائم اليومي",
+                                        fontFamily = TajawalFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = if (imsakActive) IslamicGreen.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant
+                                    ) {
+                                        Text(
+                                            text = if (imsakActive) schedule.imsakMode.titleArabic else "معطّل",
+                                            fontFamily = TajawalFontFamily,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 9.sp,
+                                            color = if (imsakActive) IslamicGreen else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "قبل الفجر بـ ${schedule.imsakOffsetMinutes} دقائق • لرمضان وصيام التطوع طوال العام",
+                                    fontFamily = TajawalFontFamily,
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = schedule.imsakTimeFormattedLong.ifBlank { schedule.imsakTimeFormatted12h },
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                color = Color(0xFFB45309)
+                            )
+                            Text(
+                                text = "ضبط ⚙",
+                                fontFamily = TajawalFontFamily,
+                                fontSize = 10.sp,
+                                color = IslamicGreen
+                            )
+                        }
+                    }
+                }
+            }
+
             // 4. LIST OF PRAYERS (Fajr, Sunrise, Dhuhr, Asr, Sunset, Maghrib, Isha)
             items(schedule.items) { item ->
                 PrayerItemRowCard(
@@ -637,6 +849,8 @@ fun PrayerTimesScreen(
                 selectedMuezzin = selectedMuezzin,
                 customMuezzin = customMuezzin,
                 playerState = adhanPlayerState,
+                cachedMuezzinIds = cachedMuezzinIds,
+                downloadingMuezzinIds = downloadingMuezzinIds,
                 onSelectMuezzin = { muezzin ->
                     viewModel.selectMuezzin(muezzin)
                 },
@@ -659,6 +873,9 @@ fun PrayerTimesScreen(
                     } else {
                         viewModel.playCustomMuezzinPreview()
                     }
+                },
+                onDownloadMuezzin = { muezzin ->
+                    viewModel.downloadMuezzinOffline(muezzin)
                 },
                 onClearCustomMuezzin = {
                     viewModel.clearCustomMuezzin()
@@ -976,7 +1193,11 @@ fun AdhanMuezzinBannerCard(
     selectedMuezzin: AdhanMuezzin,
     isPlaying: Boolean,
     isBuffering: Boolean,
+    isCachedOffline: Boolean = false,
+    isDownloadingOffline: Boolean = false,
+    errorMessage: String? = null,
     onPlayPause: () -> Unit,
+    onDownloadOffline: () -> Unit = {},
     onChangeMuezzin: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -990,76 +1211,113 @@ fun AdhanMuezzinBannerCard(
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
         )
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
             Row(
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Play / Pause preview button
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(IslamicGreen)
-                        .clickable(onClick = onPlayPause),
-                    contentAlignment = Alignment.Center
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
                 ) {
-                    if (isBuffering) {
-                        CircularProgressIndicator(
-                            color = Color.White,
-                            modifier = Modifier.size(22.dp),
-                            strokeWidth = 2.dp
+                    // Play / Pause preview button
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(IslamicGreen)
+                            .clickable(onClick = onPlayPause),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isBuffering) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                modifier = Modifier.size(22.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (isPlaying) "إيقاف" else "تشغيل الأذان",
+                                tint = Color.White,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.width(12.dp))
+
+                    Column {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "صوت الأذان المعتمد:",
+                                fontFamily = TajawalFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = when {
+                                    isCachedOffline -> IslamicGreen.copy(alpha = 0.16f)
+                                    isDownloadingOffline -> QuranGold.copy(alpha = 0.2f)
+                                    else -> MaterialTheme.colorScheme.surface
+                                },
+                                modifier = Modifier.clickable(enabled = !isCachedOffline && !isDownloadingOffline) {
+                                    onDownloadOffline()
+                                }
+                            ) {
+                                Text(
+                                    text = when {
+                                        isCachedOffline -> "محفوظ أوفلاين ✓"
+                                        isDownloadingOffline -> "جاري الحفظ..."
+                                        else -> "حفظ بدون نت ⬇"
+                                    },
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 9.sp,
+                                    color = if (isCachedOffline) IslamicGreen else Color(0xFFB45309),
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+                        Text(
+                            text = selectedMuezzin.nameArabic,
+                            fontFamily = TajawalFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
-                    } else {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "إيقاف" else "تشغيل الأذان",
-                            tint = Color.White,
-                            modifier = Modifier.size(24.dp)
+                        Text(
+                            text = selectedMuezzin.locationOrSheikh,
+                            fontFamily = TajawalFontFamily,
+                            fontSize = 11.sp,
+                            color = QuranGold
                         )
                     }
                 }
 
-                Spacer(modifier = Modifier.width(12.dp))
-
-                Column {
+                OutlinedButton(
+                    onClick = onChangeMuezzin,
+                    shape = RoundedCornerShape(12.dp)
+                ) {
                     Text(
-                        text = "صوت الأذان المعتمد:",
+                        text = "تغيير المؤذن",
                         fontFamily = TajawalFontFamily,
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = selectedMuezzin.nameArabic,
-                        fontFamily = TajawalFontFamily,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = selectedMuezzin.locationOrSheikh,
-                        fontFamily = TajawalFontFamily,
-                        fontSize = 11.sp,
-                        color = QuranGold
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold
                     )
                 }
             }
 
-            OutlinedButton(
-                onClick = onChangeMuezzin,
-                shape = RoundedCornerShape(12.dp)
-            ) {
+            if (!errorMessage.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "تغيير المؤذن",
+                    text = errorMessage,
                     fontFamily = TajawalFontFamily,
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold
+                    fontSize = 11.sp,
+                    color = Color(0xFFB45309)
                 )
             }
         }
@@ -1222,11 +1480,14 @@ fun MuezzinSelectionSheetContent(
     selectedMuezzin: AdhanMuezzin,
     customMuezzin: CustomMuezzin,
     playerState: com.example.prayer.AdhanPlayerState,
+    cachedMuezzinIds: Set<String> = emptySet(),
+    downloadingMuezzinIds: Set<String> = emptySet(),
     onSelectMuezzin: (AdhanMuezzin) -> Unit,
     onSelectCustomMuezzin: () -> Unit,
     onUploadCustomAudio: (android.net.Uri, String) -> Unit,
     onTogglePlayPreview: (AdhanMuezzin) -> Unit,
     onTogglePlayCustomPreview: () -> Unit,
+    onDownloadMuezzin: (AdhanMuezzin) -> Unit = {},
     onClearCustomMuezzin: () -> Unit,
     onOpenMultiAdhanManager: () -> Unit = {},
     onDismiss: () -> Unit
@@ -1260,10 +1521,28 @@ fun MuezzinSelectionSheetContent(
                     fontSize = 18.sp
                 )
                 Text(
-                    text = "اختر من أصوات كبار المؤذنين أو حمّل أذانك المفضل من جهازك",
+                    text = "اختر من أصوات كبار المؤذنين أو احفظها للعمل بدون إنترنت",
                     fontFamily = TajawalFontFamily,
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+
+        if (!playerState.error.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(8.dp))
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = Color(0xFFFEF3C7),
+                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF59E0B)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = playerState.error.orEmpty(),
+                    fontFamily = TajawalFontFamily,
+                    fontSize = 11.sp,
+                    color = Color(0xFF92400E),
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                 )
             }
         }
@@ -1530,6 +1809,8 @@ fun MuezzinSelectionSheetContent(
                 val isSelected = muezzin == selectedMuezzin
                 val isCurrentlyPlaying = playerState.isPlaying && playerState.activeMuezzin == muezzin
                 val isBufferingThis = playerState.isBuffering && playerState.activeMuezzin == muezzin
+                val isCached = cachedMuezzinIds.contains(muezzin.id)
+                val isDownloading = downloadingMuezzinIds.contains(muezzin.id)
 
                 Card(
                     modifier = Modifier
@@ -1578,6 +1859,27 @@ fun MuezzinSelectionSheetContent(
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                                Spacer(modifier = Modifier.height(3.dp))
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (isCached) IslamicGreen.copy(alpha = 0.14f) else QuranGold.copy(alpha = 0.14f),
+                                    modifier = Modifier.clickable(enabled = !isCached && !isDownloading) {
+                                        onDownloadMuezzin(muezzin)
+                                    }
+                                ) {
+                                    Text(
+                                        text = when {
+                                            isCached -> "محفوظ أوفلاين ✓"
+                                            isDownloading -> "جاري الحفظ..."
+                                            else -> "تحميل أوفلاين ⬇"
+                                        },
+                                        fontFamily = TajawalFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 10.sp,
+                                        color = if (isCached) IslamicGreen else Color(0xFFB45309),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
                             }
                         }
 
@@ -1878,26 +2180,10 @@ fun CalculationMethodSheetContent(
     }
 }
 
-@SuppressLint("MissingPermission")
-private fun detectCurrentLocation(context: Context, onLocationFound: (Double, Double, String) -> Unit) {
-    try {
-        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return
-        val location = lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            ?: lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
-
-        if (location != null) {
-            var cityName = "موقعي الحالي"
-            try {
-                val geocoder = Geocoder(context, Locale("ar"))
-                val addresses = geocoder.getFromLocation(location.latitude, location.longitude, 1)
-                if (!addresses.isNullOrEmpty()) {
-                    cityName = addresses[0].locality ?: addresses[0].subAdminArea ?: addresses[0].adminArea ?: "موقعي الحالي"
-                }
-            } catch (_: Exception) {}
-
-            onLocationFound(location.latitude, location.longitude, cityName)
-        }
-    } catch (_: Exception) {}
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
 }
 
 private fun getFileNameFromUri(context: Context, uri: Uri): String? {

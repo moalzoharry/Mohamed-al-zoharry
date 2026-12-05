@@ -13,8 +13,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
+import com.example.R
 import com.example.data.model.IslamicOccasionSettings
 import com.example.data.model.IslamicOccasionType
+import com.example.prayer.AdhanSettingsStore
 import java.util.Calendar
 
 object IslamicOccasionsScheduler {
@@ -202,7 +204,8 @@ object IslamicOccasionsScheduler {
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+            .setColor(0xFF0B6B46.toInt())
             .setContentTitle(title)
             .setContentText(occasionType.subtitleArabic)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
@@ -214,6 +217,9 @@ object IslamicOccasionsScheduler {
                 "📖 قراءة الفاتحة لأرواحهم",
                 fatihahPendingIntent
             )
+
+        AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+        NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)
 
         try {
             val nm = NotificationManagerCompat.from(context)

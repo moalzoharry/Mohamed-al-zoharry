@@ -19,6 +19,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -95,19 +97,24 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.prayer.AdhanAlertMode
+import com.example.prayer.AdhanAudioCacheManager
 import com.example.prayer.AdhanSettingsStore
 import com.example.prayer.AdhanVibrationDuration
 import com.example.prayer.AdhanWallpaperStyle
+import com.example.prayer.ImsakReminderMode
 import com.example.prayer.LockScreenPrayerManager
+import com.example.prayer.PrayerAlarmReceiver
+import com.example.prayer.PrayerAlarmScheduler
 import com.example.prayer.PrayerType
 import com.example.prayer.PreAdhanReminderOption
+import com.example.reminder.NotificationPolicyManager
 import com.example.ui.theme.IslamicGreen
 import com.example.ui.theme.QuranGold
 import com.example.ui.theme.TajawalFontFamily
 import com.example.ui.viewmodel.QuranViewModel
 import kotlin.math.roundToInt
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun AdhanSettingsScreen(
     viewModel: QuranViewModel,
@@ -124,6 +131,7 @@ fun AdhanSettingsScreen(
     val customMuezzin by viewModel.customMuezzin.collectAsState()
     val adhanPlayerState by viewModel.adhanPlayerState.collectAsState()
     val lastRead by viewModel.lastRead.collectAsState()
+    val notifPolicy by NotificationPolicyManager.observe(context).collectAsState()
 
     val configurablePrayers = AdhanSettingsStore.configurablePrayers
     var selectedPrayerId by rememberSaveable { mutableStateOf(PrayerType.FAJR.id) }
@@ -812,6 +820,45 @@ fun AdhanSettingsScreen(
                                 },
                                 testTag = "adhan_volume_keys_stop_switch"
                             )
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            // Smart Stream Safety + Phone Alarm Volume Check
+                            AdhanSwitchRow(
+                                title = "حماية الصوت التلقائية من الكتم",
+                                subtitle = "إذا كان صوت منبه الهاتف مكتوماً يحوّل الأذان لقناة الوسائط حتى تسمع صوت المؤذن دائماً",
+                                checked = advSettings.smartAudioStreamSafety,
+                                onCheckedChange = { checked ->
+                                    viewModel.updateAdhanSettings { it.copy(smartAudioStreamSafety = checked) }
+                                },
+                                testTag = "adhan_smart_audio_safety_switch"
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            OutlinedButton(
+                                onClick = {
+                                    AdhanAudioCacheManager.showSystemAlarmVolumePanel(context)
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("adhan_settings_check_alarm_volume")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VolumeUp,
+                                    contentDescription = null,
+                                    tint = IslamicGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "فحص وضبط مستوى صوت المنبه في الهاتف 🔊",
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -1083,6 +1130,245 @@ fun AdhanSettingsScreen(
                                 },
                                 testTag = "adhan_lock_screen_bar_switch"
                             )
+                        }
+                    }
+                }
+
+                // 8. DAILY YEAR-ROUND IMSAK ALERT (منبه الإمساك اليومي طوال العام)
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = QuranGold.copy(alpha = 0.09f)),
+                        border = BorderStroke(1.dp, QuranGold.copy(alpha = 0.4f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("adhan_settings_imsak_card")
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "🍽️ منبه الإمساك اليومي (طوال العام)",
+                                        fontFamily = TajawalFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "ينبهك قبل الفجر طوال السنة لمن يصوم الفرض أو التطوع",
+                                        fontFamily = TajawalFontFamily,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = schedule.imsakTimeFormattedLong.ifBlank { schedule.imsakTimeFormatted12h },
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 15.sp,
+                                    color = Color(0xFFB45309)
+                                )
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ImsakReminderMode.values().forEach { mode ->
+                                    val selected = advSettings.imsakMode == mode
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = {
+                                            viewModel.updateAdhanSettings { it.copy(imsakMode = mode) }
+                                        },
+                                        label = {
+                                            Text(
+                                                text = mode.titleArabic,
+                                                fontFamily = TajawalFontFamily,
+                                                fontSize = 11.sp,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+                                            )
+                                        },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = IslamicGreen.copy(alpha = 0.16f),
+                                            selectedLabelColor = IslamicGreen
+                                        )
+                                    )
+                                }
+                            }
+
+                            if (advSettings.imsakMode != ImsakReminderMode.OFF) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "الموعد قبل أذان الفجر بـ:",
+                                    fontFamily = TajawalFontFamily,
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Spacer(modifier = Modifier.height(6.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    listOf(5, 10, 15, 20, 30).forEach { mins ->
+                                        val selected = advSettings.imsakOffsetMinutes == mins
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (selected) QuranGold else MaterialTheme.colorScheme.surface,
+                                            border = if (selected) null else CardDefaults.outlinedCardBorder(),
+                                            modifier = Modifier.clickable {
+                                                viewModel.updateAdhanSettings { it.copy(imsakOffsetMinutes = mins) }
+                                            }
+                                        ) {
+                                            Text(
+                                                text = "$mins دقائق",
+                                                fontFamily = TajawalFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 11.sp,
+                                                color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            OutlinedButton(
+                                onClick = {
+                                    PrayerAlarmReceiver.showImsakNotificationNow(
+                                        context = context,
+                                        cityName = schedule.cityName,
+                                        offsetMinutes = advSettings.imsakOffsetMinutes,
+                                        isTest = true
+                                    )
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "🔔 تجربة تنبيه الإمساك الآن",
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 9. SMART NOTIFICATION AUTO-DISMISS + PERSISTENT WAQIAH & FRIDAY-EVE KAHF
+                item {
+                    Card(
+                        shape = RoundedCornerShape(18.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                        border = CardDefaults.outlinedCardBorder(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("adhan_settings_notification_policy_card")
+                    ) {
+                        Column(modifier = Modifier.padding(16.dp)) {
+                            Text(
+                                text = "🧹 الاختفاء الذكي للتنبيهات وبقاء السور المباركة",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "لتخفيف العبء عن شريط الإشعارات، تختفي التنبيهات العادية تلقائياً بعد المدة المختارة، ولا يبقى إلا تنبيها سورة الواقعة والكهف.",
+                                fontFamily = TajawalFontFamily,
+                                fontSize = 11.sp,
+                                lineHeight = 16.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+
+                            Text(
+                                text = "مدة بقاء التنبيهات العادية قبل اختفائها:",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 12.sp,
+                                color = IslamicGreen
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                NotificationPolicyManager.autoDismissOptions.forEach { (secs, label) ->
+                                    val selected = notifPolicy.autoDismissSeconds == secs
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (selected) IslamicGreen else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        modifier = Modifier.clickable {
+                                            NotificationPolicyManager.update(context) { it.copy(autoDismissSeconds = secs) }
+                                        }
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontFamily = TajawalFontFamily,
+                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                            fontSize = 11.sp,
+                                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            AdhanSwitchRow(
+                                title = "💎 بقاء تنبيه سورة الواقعة يومياً (لا يختفي)",
+                                subtitle = "يظهر مساءً ويبقى ظاهراً حتى تقرأها أو تغلقه بنفسك",
+                                checked = notifPolicy.persistentWaqiahEnabled,
+                                onCheckedChange = { checked ->
+                                    NotificationPolicyManager.update(context) { it.copy(persistentWaqiahEnabled = checked) }
+                                },
+                                testTag = "policy_persistent_waqiah_switch"
+                            )
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            AdhanSwitchRow(
+                                title = "🕌 بقاء تنبيه سورة الكهف ليلة الجمعة (بعد عشاء الخميس)",
+                                subtitle = "ينطلق تلقائياً بعد أذان عشاء الخميس حسب توقيت مدينتك ويبقى ظاهراً",
+                                checked = notifPolicy.persistentKahfFridayEveEnabled,
+                                onCheckedChange = { checked ->
+                                    NotificationPolicyManager.update(context) { it.copy(persistentKahfFridayEveEnabled = checked) }
+                                },
+                                testTag = "policy_persistent_kahf_switch"
+                            )
+
+                            Spacer(modifier = Modifier.height(8.dp))
+
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                                OutlinedButton(
+                                    onClick = { NotificationPolicyManager.showPersistentWaqiahNotification(context, isTest = true) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(text = "تجربة الواقعة 💎", fontFamily = TajawalFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                                OutlinedButton(
+                                    onClick = { NotificationPolicyManager.showPersistentKahfNotification(context, isTest = true) },
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Text(text = "تجربة الكهف 🕌", fontFamily = TajawalFontFamily, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }

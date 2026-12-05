@@ -69,9 +69,11 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.example.data.model.DailyWirdReminder
 import com.example.data.model.WirdGoalType
+import com.example.reminder.NotificationPolicyManager
 import com.example.ui.theme.IslamicGreen
 import com.example.ui.theme.QuranGold
 import com.example.ui.theme.TajawalFontFamily
+import androidx.compose.runtime.collectAsState
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -94,6 +96,7 @@ fun DailyWirdReminderSheet(
     var remindNightlyWaqiah by remember { mutableStateOf(reminder.remindNightlySurahWaqiah) }
     var soundEnabled by remember { mutableStateOf(reminder.soundEnabled) }
     var vibrateEnabled by remember { mutableStateOf(reminder.vibrateEnabled) }
+    val notifPolicy by NotificationPolicyManager.observe(context).collectAsState()
 
     // Android 13+ Notification Permission Launcher
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -573,22 +576,25 @@ fun DailyWirdReminderSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "تذكير بسورة الكهف يوم الجمعة",
+                        text = "سورة الكهف ليلة الجمعة (الخميس بعد العشاء) 🕌",
                         fontFamily = TajawalFontFamily,
                         fontWeight = FontWeight.SemiBold,
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "تخصيص تنبيه الجمعة لسورة الكهف النيّرة",
+                        text = "تنبيه باقٍ ينطلق تلقائياً بعد أذان عشاء الخميس ولا يختفي حتى تقرأها",
                         fontFamily = TajawalFontFamily,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Switch(
-                    checked = remindFridayKahf,
-                    onCheckedChange = { remindFridayKahf = it },
+                    checked = remindFridayKahf && notifPolicy.persistentKahfFridayEveEnabled,
+                    onCheckedChange = { checked ->
+                        remindFridayKahf = checked
+                        NotificationPolicyManager.update(context) { it.copy(persistentKahfFridayEveEnabled = checked) }
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = IslamicGreen
@@ -607,7 +613,7 @@ fun DailyWirdReminderSheet(
                 Column(modifier = Modifier.weight(1f)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "سورة الواقعة كل ليلة (مانعة الفقر) 💎",
+                            text = "سورة الواقعة كل ليلة (باقية دائماً) 💎",
                             fontFamily = TajawalFontFamily,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp,
@@ -622,13 +628,58 @@ fun DailyWirdReminderSheet(
                     )
                 }
                 Switch(
-                    checked = remindNightlyWaqiah,
-                    onCheckedChange = { remindNightlyWaqiah = it },
+                    checked = remindNightlyWaqiah && notifPolicy.persistentWaqiahEnabled,
+                    onCheckedChange = { checked ->
+                        remindNightlyWaqiah = checked
+                        NotificationPolicyManager.update(context) { it.copy(persistentWaqiahEnabled = checked) }
+                    },
                     colors = SwitchDefaults.colors(
                         checkedThumbColor = Color.White,
                         checkedTrackColor = IslamicGreen
                     )
                 )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Smart Notification Auto-Dismiss Duration
+            Text(
+                text = "🧹 الاختفاء الذكي للتنبيهات العادية:",
+                fontFamily = TajawalFontFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "لتخفيف الحمل على الجهاز تختفي باقي التنبيهات بعد المدة المختارة، عدا الواقعة والكهف.",
+                fontFamily = TajawalFontFamily,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                NotificationPolicyManager.autoDismissOptions.forEach { (secs, label) ->
+                    val selected = notifPolicy.autoDismissSeconds == secs
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (selected) IslamicGreen else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        modifier = Modifier.clickable {
+                            NotificationPolicyManager.update(context) { it.copy(autoDismissSeconds = secs) }
+                        }
+                    ) {
+                        Text(
+                            text = label,
+                            fontFamily = TajawalFontFamily,
+                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                            fontSize = 11.sp,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        )
+                    }
+                }
             }
 
             // Sound switch

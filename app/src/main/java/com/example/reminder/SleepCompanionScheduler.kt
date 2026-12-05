@@ -105,7 +105,7 @@ object SleepCompanionScheduler {
 
         val body = "لا تنم قبل تحصيل الحصن النبوي: سورة الملك (المانعة من عذاب القبر) • آية الكرسي • خواتيم البقرة • المعوذات وأذكار النوم 🌙"
 
-        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
             .setColor(0xFF0B6B46.toInt())
             .setContentTitle("رفيق النوم النبوي 🌙 — سورة الملك وآية الكرسي")
@@ -115,10 +115,12 @@ object SleepCompanionScheduler {
             .setAutoCancel(true)
             .setContentIntent(openPending)
             .addAction(android.R.drawable.ic_media_play, "فتح رفيق النوم 🌙", openPending)
-            .build()
+
+        com.example.prayer.AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+        NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)
 
         try {
-            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notif)
+            NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, builder.build())
         } catch (_: SecurityException) {}
     }
 }

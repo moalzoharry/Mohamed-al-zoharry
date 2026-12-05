@@ -12,6 +12,8 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
+import com.example.R
+import com.example.prayer.AdhanSettingsStore
 import com.example.util.LocalizationManager
 import java.util.Calendar
 
@@ -152,7 +154,8 @@ object WirdCompanionScheduler {
         }
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+            .setColor(0xFF0B6B46.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -170,6 +173,9 @@ object WirdCompanionScheduler {
                 LocalizationManager.getActionDismiss(userLang),
                 dismissPendingIntent
             )
+
+        AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+        NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)
 
         try {
             NotificationManagerCompat.from(context).notify(notifId, builder.build())

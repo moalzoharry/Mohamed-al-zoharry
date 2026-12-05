@@ -34,17 +34,26 @@ import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VolunteerActivism
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material.icons.filled.Info
@@ -83,10 +92,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.local.ReadingProgressEntity
 import com.example.data.model.JuzInfo
 import com.example.data.model.PeriodicDhikrReminder
 import com.example.data.repository.QuranStaticData
-import com.example.ui.components.SurahItemCard
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.IslamicGreen
 import com.example.ui.theme.QuranGold
@@ -104,6 +113,7 @@ import com.example.ui.viewmodel.QuranViewModel
 @Composable
 fun HomeScreen(
     viewModel: QuranViewModel,
+    onNavigateToSurahIndex: () -> Unit = {},
     onNavigateToReader: (surahNumber: Int, ayahNumber: Int) -> Unit,
     onNavigateToSearch: () -> Unit,
     onNavigateToBookmarks: () -> Unit,
@@ -139,7 +149,6 @@ fun HomeScreen(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val surahs = viewModel.allSurahs
     var showProtectionDialog by remember { mutableStateOf(false) }
     val lastRead by viewModel.lastRead.collectAsState()
     val allReadingProgress by viewModel.allReadingProgress.collectAsState()
@@ -148,8 +157,6 @@ fun HomeScreen(
     val settings by viewModel.settings.collectAsState()
     val wirdReminder by viewModel.dailyWirdReminder.collectAsState()
     val periodicDhikrReminder by viewModel.periodicDhikrReminder.collectAsState()
-    val selectedTabIndex by viewModel.homeSelectedTabIndex.collectAsState()
-    val filterQuery by viewModel.homeFilterQuery.collectAsState()
     var showReciterSheet by remember { mutableStateOf(false) }
     val reciterSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var showWirdSheet by remember { mutableStateOf(false) }
@@ -186,18 +193,6 @@ fun HomeScreen(
                     permPrefs.edit().putBoolean("asked_post_notifications_v1", true).apply()
                     homeNotificationLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
                 }
-            }
-        }
-    }
-
-    val filteredSurahs = remember(surahs, filterQuery) {
-        if (filterQuery.isBlank()) surahs
-        else {
-            val normalized = QuranStaticData.normalizeArabic(filterQuery)
-            surahs.filter {
-                QuranStaticData.normalizeArabic(it.nameArabic).contains(normalized) ||
-                        it.nameEnglish.contains(filterQuery, ignoreCase = true) ||
-                        it.number.toString() == filterQuery.trim()
             }
         }
     }
@@ -400,6 +395,14 @@ fun HomeScreen(
                 state = listState,
                 modifier = Modifier.fillMaxSize()
             ) {
+            // #1 STANDALONE HERO ICON: SPARKLING LUXURY HOLY QURAN BOOK -> FULL SURAH & JUZ INDEX
+            item(key = "sparkling_quran_book_hero") {
+                SparklingQuranBookHeroCard(
+                    lastRead = lastRead,
+                    onClick = onNavigateToSurahIndex
+                )
+            }
+
             // 0. INTRODUCTORY CARD: DEDICATION & PRAYER FOR LIVING AND DECEASED MUSLIMS & RECITING AL-FATIHAH
             item {
                 Card(
@@ -1264,90 +1267,6 @@ fun HomeScreen(
                 )
             }
 
-            // 2. SEARCH / FILTER SURAHS INPUT
-            item(key = "filter_surah_input") {
-                OutlinedTextField(
-                    value = filterQuery,
-                    onValueChange = { viewModel.homeFilterQuery.value = it },
-                    placeholder = {
-                        Text(
-                            text = "ابحث عن اسم السورة أو رقمها...",
-                            fontFamily = TajawalFontFamily,
-                            fontSize = 14.sp
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Default.Search,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = MaterialTheme.colorScheme.surface,
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    singleLine = true,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .testTag("filter_surah_input")
-                )
-            }
-
-            // 3. TABS: SURAHS VS JUZ
-            item(key = "surah_juz_tabs") {
-                PrimaryTabRow(
-                    selectedTabIndex = selectedTabIndex,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                ) {
-                    Tab(
-                        selected = selectedTabIndex == 0,
-                        onClick = { viewModel.homeSelectedTabIndex.value = 0 },
-                        text = {
-                            Text(
-                                text = "فهرس السور (${filteredSurahs.size})",
-                                fontFamily = TajawalFontFamily,
-                                fontWeight = if (selectedTabIndex == 0) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 14.sp
-                            )
-                        }
-                    )
-                    Tab(
-                        selected = selectedTabIndex == 1,
-                        onClick = { viewModel.homeSelectedTabIndex.value = 1 },
-                        text = {
-                            Text(
-                                text = "فهرس الأجزاء (30 جزء)",
-                                fontFamily = TajawalFontFamily,
-                                fontWeight = if (selectedTabIndex == 1) FontWeight.Bold else FontWeight.Medium,
-                                fontSize = 14.sp
-                            )
-                        }
-                    )
-                }
-            }
-
-            // 4. LIST CONTENT
-            if (selectedTabIndex == 0) {
-                items(filteredSurahs, key = { it.number }) { surah ->
-                    SurahItemCard(
-                        surah = surah,
-                        onClick = { onNavigateToReader(surah.number, 1) }
-                    )
-                }
-            } else {
-                items(QuranStaticData.juzList, key = { it.juzNumber }) { juz ->
-                    JuzItemCard(
-                        juz = juz,
-                        onClick = { onNavigateToReader(juz.startSurahNumber, juz.startAyahNumber) }
-                    )
-                }
-            }
-
             item {
                 Spacer(modifier = Modifier.height(40.dp))
             }
@@ -1536,4 +1455,335 @@ fun IslamicQuickServiceTile(
         }
     }
 }
+
+@Composable
+fun SparklingQuranBookHeroCard(
+    lastRead: ReadingProgressEntity?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val infiniteTransition = rememberInfiniteTransition(label = "quran_hero_sparkle")
+    val shimmerPhase by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 3600, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "shimmer_sweep"
+    )
+    val twinkleA by infiniteTransition.animateFloat(
+        initialValue = 0.25f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1350, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "twinkle_a"
+    )
+    val twinkleB by infiniteTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 0.22f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1650, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "twinkle_b"
+    )
+    val glowPulse by infiniteTransition.animateFloat(
+        initialValue = 0.26f,
+        targetValue = 0.56f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2400, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "halo_pulse"
+    )
+
+    Card(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+            .testTag("home_quran_book_hero_card")
+            .clickable(onClick = onClick),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(
+            width = 1.6.dp,
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color(0xFFB6892B),
+                    Color(0xFFFFE599),
+                    QuranGold,
+                    Color(0xFFFFF4CC)
+                )
+            )
+        ),
+        elevation = CardDefaults.cardElevation(defaultElevation = 6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.linearGradient(
+                        colors = listOf(
+                            Color(0xFF0A5C3D),
+                            Color(0xFF07422B),
+                            Color(0xFF04291B)
+                        )
+                    )
+                )
+        ) {
+            // Animated diagonal golden shimmer sheen across the card
+            Canvas(modifier = Modifier.matchParentSize()) {
+                val sweepX = (size.width + 240f) * shimmerPhase - 120f
+                drawLine(
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color(0xFFFFE7A3).copy(alpha = 0.14f),
+                            Color.Transparent
+                        ),
+                        start = Offset(sweepX - 90f, 0f),
+                        end = Offset(sweepX + 90f, size.height)
+                    ),
+                    start = Offset(sweepX, -40f),
+                    end = Offset(sweepX - 140f, size.height + 40f),
+                    strokeWidth = 110f
+                )
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 18.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                // Custom Ornate Sparkling Open Golden Mushaf Illustration
+                SparklingGoldenMushafEmblem(
+                    twinkleA = twinkleA,
+                    twinkleB = twinkleB,
+                    glowPulse = glowPulse,
+                    modifier = Modifier.size(92.dp)
+                )
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Surface(
+                        shape = RoundedCornerShape(50.dp),
+                        color = QuranGold.copy(alpha = 0.18f),
+                        border = BorderStroke(1.dp, Color(0xFFFFE49E).copy(alpha = 0.55f))
+                    ) {
+                        Text(
+                            text = "✨ المصحف الشريف المتلألئ",
+                            fontFamily = TajawalFontFamily,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                            color = Color(0xFFFFE7A3),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "سور القرآن الكريم",
+                        fontFamily = AmiriFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 23.sp,
+                        color = Color.White
+                    )
+
+                    Text(
+                        text = "﴿ وَنُنَزِّلُ مِنَ الْقُرْآنِ مَا هُوَ شِفَاءٌ وَرَحْمَةٌ ﴾",
+                        fontFamily = AmiriFontFamily,
+                        fontSize = 13.sp,
+                        color = Color(0xFFFFE08A),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    Text(
+                        text = lastRead?.let {
+                            "١١٤ سورة • ٣٠ جزءاً • آخر موضع: ${it.surahName} (${formatArabicNumber(it.ayahNumber)})"
+                        } ?: "تصفّح الـ ١١٤ سورة كاملة والأجزاء الـ ٣٠ ببحث فوري",
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 11.sp,
+                        color = Color(0xFFD9F3E6),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xFFD4AF37),
+                        shadowElevation = 2.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "فتح فهرس السور والأجزاء 📖",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = Color(0xFF062C1D)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                contentDescription = null,
+                                tint = Color(0xFF062C1D),
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SparklingGoldenMushafEmblem(
+    twinkleA: Float,
+    twinkleB: Float,
+    glowPulse: Float,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val cx = w * 0.5f
+        val cy = h * 0.52f
+
+        // Warm Golden Radial Aura behind the Holy Quran
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(
+                    Color(0xFFFFE38E).copy(alpha = glowPulse),
+                    Color(0xFFD4AF37).copy(alpha = glowPulse * 0.35f),
+                    Color.Transparent
+                ),
+                center = Offset(cx, cy),
+                radius = w * 0.52f
+            ),
+            radius = w * 0.52f,
+            center = Offset(cx, cy)
+        )
+
+        // Subtle Islamic Octagram Ring behind the Book
+        val frameR = w * 0.41f
+        drawRect(
+            color = Color(0xFFFFE394).copy(alpha = 0.28f),
+            topLeft = Offset(cx - frameR * 0.65f, cy - frameR * 0.65f),
+            size = androidx.compose.ui.geometry.Size(frameR * 1.3f, frameR * 1.3f),
+            style = Stroke(width = 1.6f)
+        )
+
+        // Golden Outer Cover (Open Book Base)
+        val coverLeft = w * 0.12f
+        val coverRight = w * 0.88f
+        val coverTop = h * 0.34f
+        val coverBottom = h * 0.78f
+        val coverPath = Path().apply {
+            moveTo(coverLeft, coverTop)
+            lineTo(cx, coverTop + h * 0.05f)
+            lineTo(coverRight, coverTop)
+            lineTo(coverRight, coverBottom)
+            quadraticTo(w * 0.72f, coverBottom - h * 0.04f, cx, coverBottom + h * 0.03f)
+            quadraticTo(w * 0.28f, coverBottom - h * 0.04f, coverLeft, coverBottom)
+            close()
+        }
+        drawPath(
+            path = coverPath,
+            brush = Brush.verticalGradient(
+                colors = listOf(Color(0xFFE7C15A), Color(0xFFB48120))
+            )
+        )
+
+        // Luminous Parchment Pages (Left & Right)
+        val leftPage = Path().apply {
+            moveTo(cx - w * 0.015f, coverTop + h * 0.035f)
+            quadraticTo(w * 0.31f, coverTop - h * 0.07f, coverLeft + w * 0.045f, coverTop + h * 0.02f)
+            lineTo(coverLeft + w * 0.045f, coverBottom - h * 0.04f)
+            quadraticTo(w * 0.31f, coverBottom - h * 0.11f, cx - w * 0.015f, coverBottom - h * 0.01f)
+            close()
+        }
+        val rightPage = Path().apply {
+            moveTo(cx + w * 0.015f, coverTop + h * 0.035f)
+            quadraticTo(w * 0.69f, coverTop - h * 0.07f, coverRight - w * 0.045f, coverTop + h * 0.02f)
+            lineTo(coverRight - w * 0.045f, coverBottom - h * 0.04f)
+            quadraticTo(w * 0.69f, coverBottom - h * 0.11f, cx + w * 0.015f, coverBottom - h * 0.01f)
+            close()
+        }
+
+        val pageBrush = Brush.verticalGradient(
+            colors = listOf(Color(0xFFFFFBF0), Color(0xFFF6E7C3))
+        )
+        drawPath(leftPage, brush = pageBrush)
+        drawPath(rightPage, brush = pageBrush)
+
+        // Crisp Gold Trim on Pages
+        val trimStroke = Stroke(width = 1.6f, join = StrokeJoin.Round, cap = StrokeCap.Round)
+        drawPath(leftPage, color = Color(0xFFB6892B), style = trimStroke)
+        drawPath(rightPage, color = Color(0xFFB6892B), style = trimStroke)
+
+        // Quran Script Lines on Both Pages
+        val lineColor = Color(0xFF0A5C3D).copy(alpha = 0.55f)
+        for (i in 0..3) {
+            val y = coverTop + h * (0.11f + i * 0.068f)
+            drawLine(
+                color = lineColor,
+                start = Offset(coverLeft + w * 0.10f, y),
+                end = Offset(cx - w * 0.06f, y),
+                strokeWidth = 2.2f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = lineColor,
+                start = Offset(cx + w * 0.06f, y),
+                end = Offset(coverRight - w * 0.10f, y),
+                strokeWidth = 2.2f,
+                cap = StrokeCap.Round
+            )
+        }
+
+        // Hanging Silk Bookmark Ribbon under Center Spine
+        val ribbon = Path().apply {
+            moveTo(cx - w * 0.03f, coverBottom - h * 0.01f)
+            lineTo(cx + w * 0.03f, coverBottom - h * 0.01f)
+            lineTo(cx + w * 0.03f, h * 0.90f)
+            lineTo(cx, h * 0.85f)
+            lineTo(cx - w * 0.03f, h * 0.90f)
+            close()
+        }
+        drawPath(ribbon, color = Color(0xFFFFD86B))
+
+        // Twinkling 4-Point Sparkling Stars around the Sacred Book
+        fun drawSparkle(center: Offset, radius: Float, alpha: Float) {
+            val path = Path().apply {
+                moveTo(center.x, center.y - radius)
+                quadraticTo(center.x, center.y, center.x + radius, center.y)
+                quadraticTo(center.x, center.y, center.x, center.y + radius)
+                quadraticTo(center.x, center.y, center.x - radius, center.y)
+                quadraticTo(center.x, center.y, center.x, center.y - radius)
+                close()
+            }
+            drawPath(path, color = Color(0xFFFFF8DC).copy(alpha = alpha))
+        }
+
+        drawSparkle(Offset(w * 0.22f, h * 0.18f), w * 0.085f, twinkleA)
+        drawSparkle(Offset(w * 0.81f, h * 0.20f), w * 0.075f, twinkleB)
+        drawSparkle(Offset(w * 0.50f, h * 0.12f), w * 0.095f, (twinkleA + twinkleB) * 0.5f)
+        drawSparkle(Offset(w * 0.11f, h * 0.62f), w * 0.055f, twinkleB)
+        drawSparkle(Offset(w * 0.89f, h * 0.64f), w * 0.060f, twinkleA)
+    }
+}
+
 

@@ -17,10 +17,21 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val prayerId = intent.getStringExtra(EXTRA_PRAYER_ID) ?: return
         val prayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
         val cityName = intent.getStringExtra(EXTRA_CITY_NAME) ?: "مدينتك"
+        val isImsak = intent.getBooleanExtra(EXTRA_IS_IMSAK_ALARM, false)
         val isPreAdhan = intent.getBooleanExtra(EXTRA_IS_PRE_ADHAN, false)
         val preMinutes = intent.getIntExtra(EXTRA_PRE_MINUTES, 0)
         val alertModeStr = intent.getStringExtra(EXTRA_ALERT_MODE) ?: AdhanAlertMode.FULL_ADHAN.name
         val alertMode = try { AdhanAlertMode.valueOf(alertModeStr) } catch (_: Exception) { AdhanAlertMode.FULL_ADHAN }
+
+        val settings = AdhanSettingsStore.load(context)
+
+        if (isImsak) {
+            if (shouldShowImsakToday(settings.imsakMode)) {
+                showImsakNotificationNow(context, cityName, preMinutes, isTest = false)
+            }
+            PrayerAlarmScheduler.rescheduleAll(context)
+            return
+        }
 
         if (alertMode == AdhanAlertMode.MUTED) return
 
@@ -30,7 +41,6 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             return
         }
 
-        val settings = AdhanSettingsStore.load(context)
         val prayerType = PrayerType.values().firstOrNull { it.id == prayerId } ?: PrayerType.DHUHR
 
         showPrayerNotification(
@@ -121,6 +131,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             .setContentIntent(pendingIntent)
 
         AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+        com.example.reminder.NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)
 
         try {
             nm.notify(("pre_$prayerId").hashCode(), builder.build())
@@ -235,6 +246,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             )
 
         AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+        com.example.reminder.NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)
 
         try {
             nm.notify(notifId, builder.build())
@@ -297,7 +309,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 muezzinName = muezzinTitle,
                 audioUrl = audioUrl,
                 fallbackUrls = fallbackUrls,
-                customAudioPath = customFile
+                customAudioPath = customFile,
+                muezzinId = if (customFile == null) resolvedMuezzin.id else null
             )
         } catch (_: Exception) {}
     }
@@ -309,6 +322,82 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_ALERT_MODE = "extra_alert_mode"
         const val EXTRA_IS_PRE_ADHAN = "extra_is_pre_adhan"
         const val EXTRA_PRE_MINUTES = "extra_pre_minutes"
+        const val EXTRA_IS_IMSAK_ALARM = "extra_is_imsak_alarm"
         const val ACTION_OPEN_ADHAN_OVERLAY = "com.example.prayer.ACTION_OPEN_ADHAN_OVERLAY"
+
+        private fun shouldShowImsakToday(mode: ImsakReminderMode): Boolean {
+            return when (mode) {
+                ImsakReminderMode.OFF -> false
+                ImsakReminderMode.DAILY -> true
+                ImsakReminderMode.RAMADAN_AND_SUNNAH -> {
+                    val cal = java.util.Calendar.getInstance()
+                    val dow = cal.get(java.util.Calendar.DAY_OF_WEEK)
+                    if (dow == java.util.Calendar.MONDAY || dow == java.util.Calendar.THURSDAY) return true
+                    val hijri = HijriDateConverter.gregorianToHijri(cal)
+                    hijri.monthIndex == 9 ||
+                        hijri.day in 13..15 ||
+                        (hijri.monthIndex == 12 && hijri.day == 9) ||
+                        (hijri.monthIndex == 1 && hijri.day in 9..10)
+                }
+            }
+        }
+
+        fun showImsakNotificationNow(
+            context: Context,
+            cityName: String,
+            offsetMinutes: Int,
+            isTest: Boolean = false
+        ) {
+            val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val channelId = "daily_imsak_channel_v1"
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val channel = NotificationChannel(
+                    channelId,
+                    "تنبيه الإمساك اليومي للصائمين",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "تنبيه يومي قبل أذان الفجر للإمساك لمن يصوم الفرض أو التطوع طوال العام"
+                    enableVibration(true)
+                    lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
+                }
+                nm.createNotificationChannel(channel)
+            }
+
+            val openIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            }
+            val pendingIntent = PendingIntent.getActivity(
+                context,
+                8450,
+                openIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+
+            val title = if (isTest) {
+                "🔔 اختبار تنبيه الإمساك اليومي (قبل الفجر بـ $offsetMinutes دقائق)"
+            } else {
+                "🌙 حان وقت الإمساك • تهيّأ لصيام اليوم ($cityName)"
+            }
+            val body = "متبقي $offsetMinutes دقائق على أذان الفجر الصادق • «تسحّروا فإن في السحور بركة» — تذكير الصائمين للفرض والتطوع طوال العام 🤲"
+
+            val builder = NotificationCompat.Builder(context, channelId)
+                .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+                .setColor(0xFF0B6B46.toInt())
+                .setContentTitle(title)
+                .setContentText(body)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .setContentIntent(pendingIntent)
+
+            AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+            com.example.reminder.NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)
+
+            try {
+                nm.notify(8450, builder.build())
+            } catch (_: Exception) {}
+        }
     }
 }

@@ -7,6 +7,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -49,13 +51,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.IslamicOccasionSettings
 import com.example.data.model.IslamicOccasionType
+import com.example.prayer.AdhanSettingsStore
+import com.example.prayer.ImsakReminderMode
+import com.example.prayer.PrayerAlarmReceiver
+import com.example.prayer.PrayerAlarmScheduler
 import com.example.reminder.IslamicOccasionsScheduler
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.IslamicGreen
 import com.example.ui.theme.QuranGold
 import com.example.ui.theme.TajawalFontFamily
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun IslamicOccasionsSettingsSheet(
     sheetState: SheetState,
@@ -64,6 +70,7 @@ fun IslamicOccasionsSettingsSheet(
 ) {
     val context = LocalContext.current
     var settings by remember { mutableStateOf(IslamicOccasionsScheduler.getSettings(context)) }
+    var adhanSettings by remember { mutableStateOf(AdhanSettingsStore.load(context)) }
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
@@ -115,6 +122,135 @@ fun IslamicOccasionsSettingsSheet(
             }
 
             Spacer(modifier = Modifier.height(16.dp))
+
+            // 0. DAILY YEAR-ROUND IMSAK REMINDER (الإمساك اليومي للصائمين طوال العام)
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = QuranGold.copy(alpha = 0.12f)),
+                border = androidx.compose.foundation.BorderStroke(1.dp, QuranGold.copy(alpha = 0.4f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("occasions_daily_imsak_card")
+            ) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = "🍽️", fontSize = 20.sp)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Column {
+                            Text(
+                                text = "تنبيه الإمساك اليومي (طوال العام)",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "يعمل يومياً أو في رمضان والسنن لتعرف وقت التوقف عن الطعام قبل الفجر",
+                                fontFamily = TajawalFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        ImsakReminderMode.values().forEach { mode ->
+                            val selected = adhanSettings.imsakMode == mode
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) IslamicGreen else MaterialTheme.colorScheme.surface,
+                                border = if (selected) null else CardDefaults.outlinedCardBorder(),
+                                modifier = Modifier.clickable {
+                                    adhanSettings = AdhanSettingsStore.update(context) { it.copy(imsakMode = mode) }
+                                    PrayerAlarmScheduler.rescheduleAll(context)
+                                }
+                            ) {
+                                Text(
+                                    text = mode.titleArabic,
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (adhanSettings.imsakMode != ImsakReminderMode.OFF) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "التنبيه قبل الفجر بـ:",
+                            fontFamily = TajawalFontFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(5, 10, 15, 20, 30).forEach { mins ->
+                                val selected = adhanSettings.imsakOffsetMinutes == mins
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (selected) QuranGold else MaterialTheme.colorScheme.surface,
+                                    border = if (selected) null else CardDefaults.outlinedCardBorder(),
+                                    modifier = Modifier.clickable {
+                                        adhanSettings = AdhanSettingsStore.update(context) { it.copy(imsakOffsetMinutes = mins) }
+                                        PrayerAlarmScheduler.rescheduleAll(context)
+                                    }
+                                ) {
+                                    Text(
+                                        text = "$mins د",
+                                        fontFamily = TajawalFontFamily,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 11.sp,
+                                        color = if (selected) Color.Black else MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        border = CardDefaults.outlinedCardBorder(),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                PrayerAlarmReceiver.showImsakNotificationNow(
+                                    context = context,
+                                    cityName = context.getSharedPreferences("prayer_prefs", Context.MODE_PRIVATE)
+                                        .getString("city_name", "مدينتك") ?: "مدينتك",
+                                    offsetMinutes = adhanSettings.imsakOffsetMinutes,
+                                    isTest = true
+                                )
+                            }
+                    ) {
+                        Text(
+                            text = "🔔 تجربة تنبيه الإمساك الآن",
+                            fontFamily = TajawalFontFamily,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
 
             // 1. MONDAY & THURSDAY FASTING
             OccasionControlCard(

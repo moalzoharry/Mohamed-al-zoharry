@@ -13,8 +13,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
+import com.example.R
 import com.example.data.model.DailyWirdReminder
 import com.example.data.model.WirdGoalType
+import com.example.prayer.AdhanSettingsStore
 import java.util.Calendar
 
 object DailyWirdScheduler {
@@ -154,11 +156,10 @@ object DailyWirdScheduler {
             else -> null
         }
 
-        // Check if Friday / Thursday night (Kahf) or Night (Waqiah) applies
+        // Check if Friday / Thursday after Isha (Kahf) or Night (Waqiah) applies
         val calNow = Calendar.getInstance()
-        val dayOfWeek = calNow.get(Calendar.DAY_OF_WEEK)
         val hourOfDay = calNow.get(Calendar.HOUR_OF_DAY)
-        val isFridayOrEve = (dayOfWeek == Calendar.FRIDAY) || (dayOfWeek == Calendar.THURSDAY && hourOfDay >= 18)
+        val isFridayOrEve = NotificationPolicyManager.isWithinFridayEveOrFridayWindow(context)
         val isNight = hourOfDay >= 18 || hourOfDay <= 4
 
         val finalTargetSurah = when {
@@ -255,7 +256,8 @@ object DailyWirdScheduler {
         val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+            .setColor(0xFF0B6B46.toInt())
             .setContentTitle(titleText)
             .setContentText(bodyText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigTextContent))
@@ -277,6 +279,9 @@ object DailyWirdScheduler {
                 com.example.util.LocalizationManager.getActionSettings(lang),
                 settingsPendingIntent
             )
+
+        AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+        NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)
 
         if (reminder.soundEnabled) {
             builder.setSound(defaultSound)

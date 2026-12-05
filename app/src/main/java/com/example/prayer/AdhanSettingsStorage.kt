@@ -85,6 +85,33 @@ enum class AdhanWallpaperStyle(
     }
 }
 
+enum class ImsakReminderMode(
+    val id: String,
+    val titleArabic: String,
+    val subtitleArabic: String
+) {
+    DAILY(
+        id = "daily",
+        titleArabic = "يومياً طوال العام",
+        subtitleArabic = "تنبيه يومي قبل الفجر لمن يصوم الفرض أو التطوع في أي يوم"
+    ),
+    RAMADAN_AND_SUNNAH(
+        id = "ramadan_sunnah",
+        titleArabic = "رمضان والسنن فقط",
+        subtitleArabic = "رمضان، الاثنين والخميس، الأيام البيض، ويوم عرفة"
+    ),
+    OFF(
+        id = "off",
+        titleArabic = "إيقاف التنبيه",
+        subtitleArabic = "عرض وقت الإمساك في الجدول دون تنبيه صوتي"
+    );
+
+    companion object {
+        fun fromId(id: String?): ImsakReminderMode =
+            values().firstOrNull { it.id == id } ?: DAILY
+    }
+}
+
 data class PerPrayerAdhanConfig(
     val alertMode: AdhanAlertMode = AdhanAlertMode.FULL_ADHAN,
     val manualOffsetMinutes: Int = 0,
@@ -103,6 +130,9 @@ data class AdhanAdvancedSettings(
     val floatingAdhanEnabled: Boolean = true,
     val fajrDedicatedAdhan: Boolean = true,
     val autoPostAdhanDuaa: Boolean = true,
+    val smartAudioStreamSafety: Boolean = true,
+    val imsakMode: ImsakReminderMode = ImsakReminderMode.DAILY,
+    val imsakOffsetMinutes: Int = 10,
     val wallpaperStyle: AdhanWallpaperStyle = AdhanWallpaperStyle.PRAYER_DYNAMIC,
     val perPrayer: Map<PrayerType, PerPrayerAdhanConfig> = emptyMap()
 ) {
@@ -173,6 +203,11 @@ object AdhanSettingsStore {
             floatingAdhanEnabled = prefs.getBoolean("adhan_floating_enabled", true),
             fajrDedicatedAdhan = prefs.getBoolean("adhan_fajr_dedicated", true),
             autoPostAdhanDuaa = prefs.getBoolean("adhan_auto_post_duaa", true),
+            smartAudioStreamSafety = prefs.getBoolean("adhan_smart_stream_safety", true),
+            imsakMode = ImsakReminderMode.fromId(
+                prefs.getString("adhan_imsak_mode", ImsakReminderMode.DAILY.id)
+            ),
+            imsakOffsetMinutes = prefs.getInt("adhan_imsak_offset_min", 10).coerceIn(5, 45),
             wallpaperStyle = AdhanWallpaperStyle.fromId(
                 prefs.getString("adhan_wallpaper_id", AdhanWallpaperStyle.PRAYER_DYNAMIC.id)
             ),
@@ -191,6 +226,9 @@ object AdhanSettingsStore {
             .putBoolean("adhan_floating_enabled", settings.floatingAdhanEnabled)
             .putBoolean("adhan_fajr_dedicated", settings.fajrDedicatedAdhan)
             .putBoolean("adhan_auto_post_duaa", settings.autoPostAdhanDuaa)
+            .putBoolean("adhan_smart_stream_safety", settings.smartAudioStreamSafety)
+            .putString("adhan_imsak_mode", settings.imsakMode.id)
+            .putInt("adhan_imsak_offset_min", settings.imsakOffsetMinutes.coerceIn(5, 45))
             .putString("adhan_wallpaper_id", settings.wallpaperStyle.id)
 
         configurablePrayers.forEach { prayer ->

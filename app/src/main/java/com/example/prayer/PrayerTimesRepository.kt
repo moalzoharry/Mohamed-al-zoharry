@@ -47,9 +47,10 @@ class PrayerTimesRepository(private val context: Context) {
             }
         }
 
-        // Schedule alarms on launch
+        // Schedule alarms & prefetch default Muezzin offline cache on launch
         scope.launch {
             PrayerAlarmScheduler.rescheduleAll(context)
+            AdhanAudioCacheManager.prefetchDefaultsIfNeeded(context)
         }
     }
 
@@ -147,6 +148,7 @@ class PrayerTimesRepository(private val context: Context) {
             .putBoolean("custom_muezzin_active", false)
             .apply()
         _customMuezzinFlow.value = _customMuezzinFlow.value.copy(isEnabled = false)
+        AdhanAudioCacheManager.prefetchAsync(context, muezzin)
     }
 
     fun setCustomMuezzinFromUri(uri: android.net.Uri, displayName: String): Boolean {
@@ -410,6 +412,12 @@ class PrayerTimesRepository(private val context: Context) {
             val elapsed = (nowMillis - prevPrayerTimestamp).coerceAtLeast(0L)
             val progressFraction = (elapsed.toFloat() / totalInterval.toFloat()).coerceIn(0f, 1f)
 
+            val todayFajr = todayRaw[PrayerType.FAJR]
+            val imsakOffset = settings.imsakOffsetMinutes.coerceIn(5, 45)
+            val imsakRaw = todayFajr?.let {
+                PrayerTimesCalculator.applyManualOffset(it, -imsakOffset, tz)
+            }
+
             return PrayerSchedule(
                 dateGregorianFormatted = PrayerTimesCalculator.formatGregorianDateArabic(nowCal),
                 dateHijriFormatted = PrayerTimesCalculator.formatHijriDateArabic(nowCal),
@@ -418,7 +426,12 @@ class PrayerTimesRepository(private val context: Context) {
                 nextPrayer = nextPrayerItem,
                 remainingSeconds = remainingSeconds,
                 countdownFormatted = countdownFormatted,
-                progressFraction = progressFraction
+                progressFraction = progressFraction,
+                imsakTimeFormatted12h = imsakRaw?.formatted12h ?: "--:--",
+                imsakTimeFormattedLong = imsakRaw?.formatted12hLong ?: "--:--",
+                imsakTimestampMillis = imsakRaw?.timestampMillis ?: 0L,
+                imsakOffsetMinutes = imsakOffset,
+                imsakMode = settings.imsakMode
             )
         }
     }

@@ -65,10 +65,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.DhikrPresets
 import com.example.data.model.PeriodicDhikrReminder
+import com.example.reminder.NotificationPolicyManager
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.IslamicGreen
 import com.example.ui.theme.QuranGold
 import com.example.ui.theme.TajawalFontFamily
+import androidx.compose.runtime.collectAsState
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -89,6 +91,7 @@ fun PeriodicDhikrReminderSheet(
     var isRandomRotation by remember(reminder) { mutableStateOf(reminder.isRandomPresetRotation) }
     var soundEnabled by remember(reminder) { mutableStateOf(reminder.soundEnabled) }
     var vibrateEnabled by remember(reminder) { mutableStateOf(reminder.vibrateEnabled) }
+    val notifPolicy by NotificationPolicyManager.observe(context).collectAsState()
 
     val presetIntervals = listOf(1, 2, 3, 5, 10, 15, 30, 60, 120)
 
@@ -508,6 +511,57 @@ fun PeriodicDhikrReminderSheet(
                             Text(text = "الاهتزاز", fontFamily = TajawalFontFamily, fontSize = 13.sp)
                         }
                         Switch(checked = vibrateEnabled, onCheckedChange = { vibrateEnabled = it })
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // 5. SMART AUTO-DISMISS DURATION
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                border = CardDefaults.outlinedCardBorder()
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(14.dp)) {
+                    Text(
+                        text = "🧹 الاختفاء الذكي للتنبيه بعد ظهوره:",
+                        fontFamily = TajawalFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = "لتجنب تكدّس التنبيهات في الهاتف (يختفي تلقائياً بعد المدة المختارة)",
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        NotificationPolicyManager.autoDismissOptions.forEach { (secs, label) ->
+                            val selected = notifPolicy.autoDismissSeconds == secs
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) IslamicGreen else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.clickable {
+                                    NotificationPolicyManager.update(context) { it.copy(autoDismissSeconds = secs) }
+                                }
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    fontSize = 11.sp,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }

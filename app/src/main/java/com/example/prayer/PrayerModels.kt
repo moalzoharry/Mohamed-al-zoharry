@@ -241,5 +241,10 @@ data class PrayerSchedule(
     val nextPrayer: PrayerTimeItem?,
     val remainingSeconds: Long,
     val countdownFormatted: String,
-    val progressFraction: Float
+    val progressFraction: Float,
+    val imsakTimeFormatted12h: String = "",
+    val imsakTimeFormattedLong: String = "",
+    val imsakTimestampMillis: Long = 0L,
+    val imsakOffsetMinutes: Int = 10,
+    val imsakMode: ImsakReminderMode = ImsakReminderMode.DAILY
 )

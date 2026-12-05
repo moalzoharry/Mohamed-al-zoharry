@@ -69,6 +69,7 @@ sealed interface QuranScreen {
     object Splash : QuranScreen
     object Onboarding : QuranScreen
     object Home : QuranScreen
+    object SurahIndex : QuranScreen
     data class Reader(val surahNumber: Int, val initialAyah: Int = 1) : QuranScreen
     object Search : QuranScreen
     object Bookmarks : QuranScreen
@@ -141,6 +142,25 @@ class MainActivity : ComponentActivity() {
                 viewModel.activeAdhanOverlayPrayer.value = pType
                 pendingScreenRoute.value = QuranScreen.PrayerTimes
             }
+            com.example.reminder.WirdCompanionScheduler.ACTION_OPEN_WIRD -> {
+                val isEve = intent.getBooleanExtra(com.example.reminder.WirdCompanionScheduler.EXTRA_IS_EVENING, false)
+                pendingScreenRoute.value = QuranScreen.MorningEveningWird(isEve)
+            }
+            else -> {
+                when {
+                    intent.hasExtra("TARGET_SURAH_NUMBER") -> {
+                        val surah = intent.getIntExtra("TARGET_SURAH_NUMBER", 1).coerceIn(1, 114)
+                        viewModel.loadSurah(surah, 1)
+                        pendingScreenRoute.value = QuranScreen.Reader(surah, 1)
+                    }
+                    intent.getBooleanExtra("OPEN_SETTINGS", false) -> {
+                        pendingScreenRoute.value = QuranScreen.AdhanSettings
+                    }
+                    intent.hasExtra("OPEN_ISLAMIC_OCCASION") -> {
+                        pendingScreenRoute.value = QuranScreen.IslamicGreetingCards
+                    }
+                }
+            }
         }
     }
 
@@ -170,6 +190,8 @@ class MainActivity : ComponentActivity() {
         com.example.reminder.WirdCompanionScheduler.scheduleDailyWirds(this)
         // Schedule Islamic Sunnah fasts (Mon/Thu, White days) and holy seasons
         com.example.reminder.IslamicOccasionsScheduler.scheduleAll(this)
+        // Schedule persistent daily Surah Al-Waqiah & Thursday-after-Isha Surah Al-Kahf alerts
+        com.example.reminder.NotificationPolicyManager.schedulePersistentSurahReminders(this)
 
         setContent {
             val settings by viewModel.settings.collectAsState()
@@ -219,6 +241,14 @@ class MainActivity : ComponentActivity() {
                             ?: com.example.prayer.PrayerType.DHUHR
                         viewModel.activeAdhanOverlayPrayer.value = pType
                         listOf(QuranScreen.Home, QuranScreen.PrayerTimes)
+                    }
+                    intent?.hasExtra("TARGET_SURAH_NUMBER") == true -> {
+                        val surah = intent?.getIntExtra("TARGET_SURAH_NUMBER", 1)?.coerceIn(1, 114) ?: 1
+                        viewModel.loadSurah(surah, 1)
+                        listOf(QuranScreen.Home, QuranScreen.Reader(surah, 1))
+                    }
+                    intent?.getBooleanExtra("OPEN_SETTINGS", false) == true -> {
+                        listOf(QuranScreen.Home, QuranScreen.AdhanSettings)
                     }
                     intent?.hasExtra("OPEN_ISLAMIC_OCCASION") == true -> {
                         listOf(QuranScreen.Home, QuranScreen.IslamicGreetingCards)
@@ -311,6 +341,9 @@ class MainActivity : ComponentActivity() {
                                 HomeScreen(
                                     viewModel = viewModel,
                                     listState = homeListState,
+                                    onNavigateToSurahIndex = {
+                                        screenStack = screenStack + QuranScreen.SurahIndex
+                                    },
                                     onNavigateToReader = { surahNum, ayahNum ->
                                         viewModel.loadSurah(surahNum, ayahNum)
                                         screenStack = screenStack + QuranScreen.Reader(surahNum, ayahNum)
@@ -404,6 +437,24 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onOpenAbout = {
                                         showAboutSheet = true
+                                    }
+                                )
+                            }
+                            is QuranScreen.SurahIndex -> {
+                                com.example.ui.screens.SurahIndexScreen(
+                                    viewModel = viewModel,
+                                    onBack = {
+                                        if (screenStack.size > 1) screenStack = screenStack.dropLast(1)
+                                    },
+                                    onNavigateToReader = { surahNum, ayahNum ->
+                                        viewModel.loadSurah(surahNum, ayahNum)
+                                        screenStack = screenStack + QuranScreen.Reader(surahNum, ayahNum)
+                                    },
+                                    onNavigateToMushafPages = { page ->
+                                        screenStack = screenStack + QuranScreen.MushafReader(page)
+                                    },
+                                    onNavigateToSearch = {
+                                        screenStack = screenStack + QuranScreen.Search
                                     }
                                 )
                             }

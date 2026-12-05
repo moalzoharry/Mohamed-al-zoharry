@@ -92,6 +92,38 @@ object PrayerAlarmScheduler {
                 cancelAlarm(context, "pre_${prayer.id}".hashCode())
             }
         }
+
+        // Daily Year-Round Imsak Alert (Fajr - imsakOffsetMinutes)
+        if (settings.imsakMode != ImsakReminderMode.OFF) {
+            val fajrOffset = settings.configFor(PrayerType.FAJR).manualOffsetMinutes
+            val imsakOffset = settings.imsakOffsetMinutes.coerceIn(5, 45)
+            val todayFajrAdjusted = todayRaw[PrayerType.FAJR]?.let {
+                PrayerTimesCalculator.applyManualOffset(it, fajrOffset - imsakOffset, tz)
+            }
+            val tomorrowFajrAdjusted = tomorrowRaw[PrayerType.FAJR]?.let {
+                PrayerTimesCalculator.applyManualOffset(it, fajrOffset - imsakOffset, tz)
+            }
+            var imsakTriggerMillis = todayFajrAdjusted?.timestampMillis ?: 0L
+            if (imsakTriggerMillis <= now) {
+                imsakTriggerMillis = tomorrowFajrAdjusted?.timestampMillis ?: 0L
+            }
+            if (imsakTriggerMillis > now) {
+                scheduleExact(
+                    context = context,
+                    alarmManager = alarmManager,
+                    requestCode = "imsak_daily".hashCode(),
+                    prayer = PrayerType.FAJR,
+                    cityName = cityName,
+                    alertMode = AdhanAlertMode.NOTIFICATION_ONLY,
+                    triggerAtMillis = imsakTriggerMillis,
+                    isPreAdhan = false,
+                    preMinutes = imsakOffset,
+                    isImsak = true
+                )
+            }
+        } else {
+            cancelAlarm(context, "imsak_daily".hashCode())
+        }
     }
 
     private fun scheduleExact(
@@ -103,7 +135,8 @@ object PrayerAlarmScheduler {
         alertMode: AdhanAlertMode,
         triggerAtMillis: Long,
         isPreAdhan: Boolean,
-        preMinutes: Int
+        preMinutes: Int,
+        isImsak: Boolean = false
     ) {
         val intent = Intent(context, PrayerAlarmReceiver::class.java).apply {
             action = "com.example.quran.ACTION_PRAYER_ALARM"
@@ -113,6 +146,7 @@ object PrayerAlarmScheduler {
             putExtra(PrayerAlarmReceiver.EXTRA_ALERT_MODE, alertMode.name)
             putExtra(PrayerAlarmReceiver.EXTRA_IS_PRE_ADHAN, isPreAdhan)
             putExtra(PrayerAlarmReceiver.EXTRA_PRE_MINUTES, preMinutes)
+            putExtra(PrayerAlarmReceiver.EXTRA_IS_IMSAK_ALARM, isImsak)
         }
 
         val pendingIntent = PendingIntent.getBroadcast(

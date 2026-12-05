@@ -13,8 +13,10 @@ import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.example.MainActivity
+import com.example.R
 import com.example.data.model.DhikrPresets
 import com.example.data.model.PeriodicDhikrReminder
+import com.example.prayer.AdhanSettingsStore
 import com.example.util.LocalizationManager
 import kotlin.random.Random
 
@@ -203,7 +205,8 @@ object PeriodicDhikrScheduler {
         val defaultSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
+            .setColor(0xFF0B6B46.toInt())
             .setContentTitle(titleText)
             .setContentText(dhikrText)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigTextContent))
@@ -225,6 +228,9 @@ object PeriodicDhikrScheduler {
                 LocalizationManager.getActionSettings(lang),
                 settingsPendingIntent
             )
+
+        AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
+        NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)
 
         if (reminder.soundEnabled) {
             builder.setSound(defaultSound)

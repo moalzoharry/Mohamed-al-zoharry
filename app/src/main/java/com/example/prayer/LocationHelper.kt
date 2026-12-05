@@ -3,14 +3,17 @@ package com.example.prayer
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Looper
+import android.provider.Settings
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -19,6 +22,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 import java.util.TimeZone
 import kotlin.coroutines.resume
+
+enum class LocationErrorReason {
+    PERMISSION_DENIED,
+    GPS_DISABLED,
+    SERVICE_UNAVAILABLE,
+    SIGNAL_UNAVAILABLE
+}
 
 sealed class LocationDetectionResult {
     data class Success(
@@ -30,7 +40,10 @@ sealed class LocationDetectionResult {
         val recommendedMethod: CalculationMethod
     ) : LocationDetectionResult()
 
-    data class Error(val messageArabic: String) : LocationDetectionResult()
+    data class Error(
+        val messageArabic: String,
+        val reason: LocationErrorReason = LocationErrorReason.SIGNAL_UNAVAILABLE
+    ) : LocationDetectionResult()
 }
 
 object LocationHelper {
@@ -41,21 +54,57 @@ object LocationHelper {
         return fine || coarse
     }
 
+    fun openAppLocationPermissionSettings(context: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", context.packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {}
+        }
+    }
+
+    fun openGpsSettings(context: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Exception) {
+            try {
+                context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {}
+        }
+    }
+
     @SuppressLint("MissingPermission")
     suspend fun detectCurrentLocation(context: Context): LocationDetectionResult = withContext(Dispatchers.IO) {
         if (!hasLocationPermission(context)) {
-            return@withContext LocationDetectionResult.Error("يرجى منح إذن الوصول للموقع الجغرافي لتحديد مواقيت الصلاة بدقة.")
+            return@withContext LocationDetectionResult.Error(
+                messageArabic = "يرجى منح إذن الوصول للموقع الجغرافي لتحديد مواقيت الصلاة بدقة.",
+                reason = LocationErrorReason.PERMISSION_DENIED
+            )
         }
 
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
-            ?: return@withContext LocationDetectionResult.Error("خدمة تحديد الموقع غير متوفرة على هذا الجهاز.")
+            ?: return@withContext LocationDetectionResult.Error(
+                messageArabic = "خدمة تحديد الموقع غير متوفرة على هذا الجهاز.",
+                reason = LocationErrorReason.SERVICE_UNAVAILABLE
+            )
 
         // Check if any provider is enabled
         val isGpsEnabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
         val isNetworkEnabled = locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
 
         if (!isGpsEnabled && !isNetworkEnabled) {
-            return@withContext LocationDetectionResult.Error("خدمة الموقع (GPS) مغلقة. يرجى تشغيلها من إعدادات الهاتف.")
+            return@withContext LocationDetectionResult.Error(
+                messageArabic = "خدمة الموقع (GPS) مغلقة. جاري فتح إعدادات الموقع لتشغيلها.",
+                reason = LocationErrorReason.GPS_DISABLED
+            )
         }
 
         // Try getting last known location first (fast)
@@ -132,10 +181,10 @@ object LocationHelper {
         isGps: Boolean,
         isNetwork: Boolean
     ): Location? = suspendCancellableCoroutine { cont ->
-        val provider = when {
-            isNetwork -> LocationManager.NETWORK_PROVIDER
-            isGps -> LocationManager.GPS_PROVIDER
-            else -> LocationManager.PASSIVE_PROVIDER
+        val providers = buildList {
+            if (isNetwork) add(LocationManager.NETWORK_PROVIDER)
+            if (isGps) add(LocationManager.GPS_PROVIDER)
+            if (isEmpty()) add(LocationManager.PASSIVE_PROVIDER)
         }
 
         val listener = object : LocationListener {
@@ -152,15 +201,21 @@ object LocationHelper {
             override fun onProviderDisabled(p: String) {}
         }
 
-        try {
-            locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
-            cont.invokeOnCancellation {
-                try {
-                    locationManager.removeUpdates(listener)
-                } catch (_: Exception) {}
-            }
-        } catch (e: Exception) {
+        var registered = 0
+        providers.forEach { provider ->
+            try {
+                locationManager.requestSingleUpdate(provider, listener, Looper.getMainLooper())
+                registered++
+            } catch (_: Exception) {}
+        }
+        if (registered == 0) {
             if (cont.isActive) cont.resume(null)
+            return@suspendCancellableCoroutine
+        }
+        cont.invokeOnCancellation {
+            try {
+                locationManager.removeUpdates(listener)
+            } catch (_: Exception) {}
         }
     }
 
