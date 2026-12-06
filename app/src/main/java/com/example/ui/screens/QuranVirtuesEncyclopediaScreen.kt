@@ -5,6 +5,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -32,6 +33,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -94,32 +97,35 @@ fun QuranVirtuesEncyclopediaScreen(
     onNavigateToSurah: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    BackHandler { onBack() }
     val context = LocalContext.current
     var searchQuery by rememberSaveable { mutableStateOf("") }
-    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0: كبار السور ذات الفضائل المخصوصة، 1: كل الـ 114 سورة
+    var selectedTab by rememberSaveable { mutableIntStateOf(0) } // 0: عيون السور المشهورة بالفضل، 1: فهرس الـ 114 سورة كاملة
 
     val featuredVirtues = remember { SurahVirtuesRepository.getAllFeaturedVirtues() }
     val allSurahs = remember { QuranStaticData.surahs }
 
-    val filteredList = remember(searchQuery, selectedTab) {
-        if (selectedTab == 0) {
-            if (searchQuery.isBlank()) featuredVirtues
-            else {
-                val norm = QuranStaticData.normalizeArabic(searchQuery)
-                featuredVirtues.filter {
-                    QuranStaticData.normalizeArabic(it.surahName).contains(norm) ||
+    val filteredFeatured: List<SurahVirtueInfo> = remember(searchQuery, featuredVirtues) {
+        if (searchQuery.isBlank()) featuredVirtues
+        else {
+            val norm = QuranStaticData.normalizeArabic(searchQuery)
+            featuredVirtues.filter {
+                QuranStaticData.normalizeArabic(it.surahName).contains(norm) ||
                     QuranStaticData.normalizeArabic(it.primaryVirtueTitle).contains(norm) ||
-                    QuranStaticData.normalizeArabic(it.detailedVirtue).contains(norm)
-                }
+                    QuranStaticData.normalizeArabic(it.detailedVirtue).contains(norm) ||
+                    it.surahNumber.toString() == searchQuery.trim()
             }
-        } else {
-            if (searchQuery.isBlank()) allSurahs
-            else {
-                val norm = QuranStaticData.normalizeArabic(searchQuery)
-                allSurahs.filter {
-                    QuranStaticData.normalizeArabic(it.nameArabic).contains(norm) ||
-                    it.number.toString().contains(norm)
-                }
+        }
+    }
+
+    val filteredAllSurahs: List<SurahInfo> = remember(searchQuery, allSurahs) {
+        if (searchQuery.isBlank()) allSurahs
+        else {
+            val norm = QuranStaticData.normalizeArabic(searchQuery)
+            allSurahs.filter {
+                QuranStaticData.normalizeArabic(it.nameArabic).contains(norm) ||
+                    it.nameEnglish.contains(searchQuery.trim(), ignoreCase = true) ||
+                    it.number.toString().contains(searchQuery.trim())
             }
         }
     }
@@ -145,7 +151,12 @@ fun QuranVirtuesEncyclopediaScreen(
                     }
                 },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .testTag("virtues_back_button")
+                    ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "رجوع"
@@ -288,6 +299,16 @@ fun QuranVirtuesEncyclopediaScreen(
                     leadingIcon = {
                         Icon(imageVector = Icons.Default.Search, contentDescription = null, tint = QuranGold)
                     },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(
+                                onClick = { searchQuery = "" },
+                                modifier = Modifier.minimumInteractiveComponentSize()
+                            ) {
+                                Icon(imageVector = Icons.Default.Close, contentDescription = "مسح البحث")
+                            }
+                        }
+                    },
                     shape = RoundedCornerShape(14.dp),
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedContainerColor = MaterialTheme.colorScheme.surface,
@@ -297,6 +318,7 @@ fun QuranVirtuesEncyclopediaScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
+                        .testTag("virtues_search_field")
                 )
             }
 
@@ -311,9 +333,10 @@ fun QuranVirtuesEncyclopediaScreen(
                     Tab(
                         selected = selectedTab == 0,
                         onClick = { selectedTab = 0 },
+                        modifier = Modifier.testTag("virtues_tab_featured"),
                         text = {
                             Text(
-                                text = "عظائم السور المشهورة بالفضل (${featuredVirtues.size})",
+                                text = "عظائم السور (${featuredVirtues.size})",
                                 fontFamily = TajawalFontFamily,
                                 fontWeight = if (selectedTab == 0) FontWeight.Bold else FontWeight.Medium,
                                 fontSize = 13.sp
@@ -323,6 +346,7 @@ fun QuranVirtuesEncyclopediaScreen(
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
+                        modifier = Modifier.testTag("virtues_tab_all"),
                         text = {
                             Text(
                                 text = "فهرس فضائل الـ 114 سورة كاملة",
@@ -335,29 +359,57 @@ fun QuranVirtuesEncyclopediaScreen(
                 }
             }
 
-            // List Items
+            // List Items (Strongly typed + unique keys to prevent any crash on tab switch)
             if (selectedTab == 0) {
-                val list = filteredList as List<SurahVirtueInfo>
-                items(list, key = { it.surahNumber }) { virtueInfo ->
-                    SurahVirtueCard(
-                        virtue = virtueInfo,
-                        onReadSurah = { onNavigateToSurah(virtueInfo.surahNumber) }
-                    )
+                if (filteredFeatured.isEmpty()) {
+                    item(key = "empty_featured") {
+                        Text(
+                            text = "لا توجد نتائج مطابقة للبحث في عيون السور",
+                            fontFamily = TajawalFontFamily,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp)
+                        )
+                    }
+                } else {
+                    items(filteredFeatured, key = { "feat_${it.surahNumber}" }) { virtueInfo ->
+                        SurahVirtueCard(
+                            virtue = virtueInfo,
+                            onReadSurah = { onNavigateToSurah(virtueInfo.surahNumber) }
+                        )
+                    }
                 }
             } else {
-                val list = filteredList as List<SurahInfo>
-                items(list, key = { it.number }) { surah ->
-                    val virtue = remember(surah.number) {
-                        SurahVirtuesRepository.getVirtueForSurah(surah.number, surah.nameArabic)
+                if (filteredAllSurahs.isEmpty()) {
+                    item(key = "empty_all") {
+                        Text(
+                            text = "لا توجد سورة مطابقة لبحثك",
+                            fontFamily = TajawalFontFamily,
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(24.dp)
+                        )
                     }
-                    SurahVirtueCard(
-                        virtue = virtue,
-                        onReadSurah = { onNavigateToSurah(surah.number) }
-                    )
+                } else {
+                    items(filteredAllSurahs, key = { "all_${it.number}" }) { surah ->
+                        val virtue = remember(surah.number) {
+                            SurahVirtuesRepository.getVirtueForSurah(surah.number, surah.nameArabic)
+                        }
+                        SurahVirtueCard(
+                            virtue = virtue,
+                            onReadSurah = { onNavigateToSurah(surah.number) }
+                        )
+                    }
                 }
             }
 
-            item {
+            item(key = "bottom_spacer") {
                 Spacer(modifier = Modifier.height(40.dp))
             }
         }
@@ -432,24 +484,28 @@ fun SurahVirtueCard(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(
                         onClick = {
-                            val textToShare = """
+                            try {
+                                val textToShare = """
 📖 فضائل سورة ${virtue.surahName}:
 ⭐ ${virtue.primaryVirtueTitle}
 📜 ${virtue.detailedVirtue}
 
-قال رسول الله ﷺ:
+المأثور فيها:
 ${virtue.authenticHadiths.firstOrNull() ?: ""}
 
 تطبيق الفرقان بلس Al-Furqan Plus
-                            """.trimIndent()
-                            val sendIntent = Intent().apply {
-                                action = Intent.ACTION_SEND
-                                putExtra(Intent.EXTRA_TEXT, textToShare)
-                                type = "text/plain"
+                                """.trimIndent()
+                                val sendIntent = Intent().apply {
+                                    action = Intent.ACTION_SEND
+                                    putExtra(Intent.EXTRA_TEXT, textToShare)
+                                    type = "text/plain"
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "مشاركة فضل السورة"))
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "تعذر فتح قائمة المشاركة", Toast.LENGTH_SHORT).show()
                             }
-                            context.startActivity(Intent.createChooser(sendIntent, "مشاركة فضل السورة"))
                         },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
                             imageVector = Icons.Default.Share,
@@ -461,20 +517,22 @@ ${virtue.authenticHadiths.firstOrNull() ?: ""}
 
                     IconButton(
                         onClick = {
-                            val textToCopy = """
+                            try {
+                                val textToCopy = """
 📖 فضائل سورة ${virtue.surahName}:
 ⭐ ${virtue.primaryVirtueTitle}
 📜 ${virtue.detailedVirtue}
 
-قال رسول الله ﷺ:
+المأثور فيها:
 ${virtue.authenticHadiths.firstOrNull() ?: ""}
-                            """.trimIndent()
-                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                            val clip = ClipData.newPlainText("Virtue", textToCopy)
-                            clipboard.setPrimaryClip(clip)
-                            Toast.makeText(context, "تم نسخ فضل السورة وأحاديثها بنجاح!", Toast.LENGTH_SHORT).show()
+                                """.trimIndent()
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                val clip = ClipData.newPlainText("Virtue", textToCopy)
+                                clipboard?.setPrimaryClip(clip)
+                                Toast.makeText(context, "تم نسخ فضل السورة وأحاديثها بنجاح!", Toast.LENGTH_SHORT).show()
+                            } catch (_: Exception) {}
                         },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.minimumInteractiveComponentSize()
                     ) {
                         Icon(
                             imageVector = Icons.Default.ContentCopy,

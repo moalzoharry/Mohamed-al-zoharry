@@ -810,10 +810,10 @@ fun AdhanSettingsScreen(
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
-                            // Stop with Volume Buttons
+                            // Stop with Volume Buttons vs Volume Control
                             AdhanSwitchRow(
-                                title = "إيقاف الأذان عند الضغط على زر التحكم في الصوت",
-                                subtitle = "اضغط زر رفع أو خفض الصوت لإسكات الأذان أثناء تشغيله",
+                                title = "إيقاف الأذان عند الضغط على أزرار الصوت",
+                                subtitle = "عند الإيقاف (الافتراضي): تتحكم أزرار تعلية وخفض الصوت في صوت الأذان حتى لو كان الهاتف مقفلاً",
                                 checked = advSettings.stopWithVolumeKeys,
                                 onCheckedChange = { checked ->
                                     viewModel.updateAdhanSettings { it.copy(stopWithVolumeKeys = checked) }
@@ -863,7 +863,7 @@ fun AdhanSettingsScreen(
                     }
                 }
 
-                // 4. FLOATING ALERT + DEDICATED FAJR ADHAN + AUTO POST-ADHAN DUAA
+                // 4. FLOATING ALERT + LOCKSCREEN OVERLAY + DEDICATED FAJR ADHAN + POST-ADHAN DUAA VOICE
                 item {
                     Card(
                         shape = RoundedCornerShape(18.dp),
@@ -875,12 +875,24 @@ fun AdhanSettingsScreen(
                         Column(modifier = Modifier.padding(16.dp)) {
                             AdhanSwitchRow(
                                 title = "منبه الأذان العائم",
-                                subtitle = "فتح شاشة الأذان الكاملة بكلمات الترديد والقبلة عند دخول الوقت",
+                                subtitle = "فتح شاشة الأذان بالخلفيات الإسلامية وأزرار الصلاة والقرآن عند دخول الوقت",
                                 checked = advSettings.floatingAdhanEnabled,
                                 onCheckedChange = { checked ->
                                     viewModel.updateAdhanSettings { it.copy(floatingAdhanEnabled = checked) }
                                 },
                                 testTag = "adhan_floating_switch"
+                            )
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            AdhanSwitchRow(
+                                title = "إظهار خلفيات الأذان فوق شاشة القفل",
+                                subtitle = "تضيء شاشة القفل تلقائياً بخلفية الأذان المختارة مع أزرار الصلاة وقراءة القرآن والغلق",
+                                checked = advSettings.wakeLockScreenOnAdhan,
+                                onCheckedChange = { checked ->
+                                    viewModel.updateAdhanSettings { it.copy(wakeLockScreenOnAdhan = checked) }
+                                },
+                                testTag = "adhan_wake_lockscreen_switch"
                             )
 
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -898,7 +910,7 @@ fun AdhanSettingsScreen(
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                             AdhanSwitchRow(
-                                title = "دعاء ما بعد الأذان تلقائياً",
+                                title = "إشعار دعاء ما بعد الأذان تلقائياً",
                                 subtitle = "إظهار دعاء «اللهم رب هذه الدعوة التامة» في تنبيه لطيف عقب الأذان",
                                 checked = advSettings.autoPostAdhanDuaa,
                                 onCheckedChange = { checked ->
@@ -906,6 +918,45 @@ fun AdhanSettingsScreen(
                                 },
                                 testTag = "adhan_post_duaa_switch"
                             )
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            AdhanSwitchRow(
+                                title = "سماع دعاء ما بعد الأذان بصوت الشيخ الشعراوي 🎙️",
+                                subtitle = "يتلو «اللهم رب هذه الدعوة التامة والصلاة القائمة...» صوتياً تلقائياً بعد انتهاء كل أذان",
+                                checked = advSettings.postAdhanVoiceEnabled,
+                                onCheckedChange = { checked ->
+                                    viewModel.updateAdhanSettings { it.copy(postAdhanVoiceEnabled = checked) }
+                                },
+                                testTag = "adhan_post_voice_switch"
+                            )
+
+                            Spacer(modifier = Modifier.height(6.dp))
+
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.previewPostAdhanDuaa()
+                                    Toast.makeText(context, "جاري تشغيل دعاء ما بعد الأذان بصوت الشيخ الشعراوي 🎙️", Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("adhan_preview_shaarawy_duaa_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.RecordVoiceOver,
+                                    contentDescription = null,
+                                    tint = IslamicGreen,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "تجربة دعاء ما بعد الأذان (الشيخ الشعراوي) 🎙️",
+                                    fontFamily = TajawalFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                            }
                         }
                     }
                 }

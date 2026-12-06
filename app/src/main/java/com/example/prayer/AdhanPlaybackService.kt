@@ -16,8 +16,12 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.VolumeProvider
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
@@ -25,17 +29,21 @@ import android.os.PowerManager
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
 import java.io.File
+import java.util.Locale
 
 /**
  * Foreground Service dedicated to playing the Adhan cleanly without interruption:
  * - Custom volume + smooth gradual fade-in support
+ * - Hardware volume button adjustment even when phone screen is off/locked (via MediaSession VolumeProvider)
  * - Customizable vibration duration (Off, 5s, 10s, 15s, Continuous)
  * - Accelerometer flip-phone-to-silence detection
- * - Automatic Post-Adhan Duaa notification upon natural completion
+ * - Automatic Sheikh Al-Shaarawy Post-Adhan Duaa audio (+ Arabic TTS offline fallback) + notification upon completion
  * - Monochrome small icon + royal badge large icon for Samsung / Android system tray
  */
 class AdhanPlaybackService : Service(), SensorEventListener {
@@ -47,10 +55,14 @@ class AdhanPlaybackService : Service(), SensorEventListener {
     private var sensorManager: SensorManager? = null
     private var accelerometer: Sensor? = null
     private var vibrator: Vibrator? = null
+    private var mediaSession: MediaSession? = null
+    private var volumeProvider: VolumeProvider? = null
+    private var postAdhanTts: TextToSpeech? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var activeSettings: AdhanAdvancedSettings = AdhanAdvancedSettings()
     private var currentPrayerName: String = "الصلاة"
+    private var isPlayingPostAdhan: Boolean = false
 
     private var flipEnabled = false
     private var sawFaceUp = false
@@ -59,6 +71,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
     private var fadeRunnable: Runnable? = null
     private var stopVibRunnable: Runnable? = null
     private var prepareTimeoutRunnable: Runnable? = null
+    private var postAdhanSafetyRunnable: Runnable? = null
     private var resolvedUsage: Int = AudioAttributes.USAGE_ALARM
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -86,6 +99,33 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             return START_NOT_STICKY
         }
 
+        if (action == ACTION_UPDATE_VOLUME) {
+            val newVol = intent.getIntExtra(EXTRA_VOLUME_PERCENT, -1)
+            if (newVol in 0..100 && isServicePlaying) {
+                applyVolumePercentDirect(newVol)
+            }
+            return START_NOT_STICKY
+        }
+
+        if (action == ACTION_TEST_POST_ADHAN_DUAA) {
+            activeSettings = AdhanSettingsStore.load(this)
+            currentPrayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الظهر"
+            resolvedUsage = resolveAdhanUsage()
+            isServicePlaying = true
+            isPlayingPostAdhan = true
+            acquireWakeLock()
+            val notif = buildForegroundNotification(currentPrayerName, "دعاء ما بعد الأذان", "الشيخ محمد متولي الشعراوي")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(NOTIFICATION_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            } else {
+                startForeground(NOTIFICATION_ID, notif)
+            }
+            requestAlarmAudioFocus(resolvedUsage)
+            setupMediaSession()
+            playPostAdhanShaarawyVoice()
+            return START_NOT_STICKY
+        }
+
         val prayerName = intent?.getStringExtra(EXTRA_PRAYER_NAME) ?: "الصلاة"
         val cityName = intent?.getStringExtra(EXTRA_CITY_NAME) ?: "مدينتك"
         val muezzinId = intent?.getStringExtra(EXTRA_MUEZZIN_ID)
@@ -97,6 +137,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         currentPrayerName = prayerName
         activeSettings = AdhanSettingsStore.load(this)
         resolvedUsage = resolveAdhanUsage()
+        isPlayingPostAdhan = false
         isServicePlaying = true
 
         acquireWakeLock()
@@ -109,12 +150,96 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         }
 
         requestAlarmAudioFocus(resolvedUsage)
+        setupMediaSession()
         startVibrationIfEnabled(activeSettings.vibrationDuration)
         registerFlipDetector(activeSettings.flipToSilence)
 
         startPlayback(muezzinId, audioUrl, fallbackUrls, customAudioPath)
 
         return START_NOT_STICKY
+    }
+
+    private fun setupMediaSession() {
+        releaseMediaSession()
+        try {
+            val provider = object : VolumeProvider(
+                VOLUME_CONTROL_RELATIVE,
+                100,
+                activeSettings.volumePercent.coerceIn(0, 100)
+            ) {
+                override fun onAdjustVolume(direction: Int) {
+                    if (direction == 0) return
+                    mainHandler.post { handleHardwareVolumeAdjust(direction) }
+                }
+
+                override fun onSetVolumeTo(volume: Int) {
+                    mainHandler.post { applyVolumePercentDirect(volume.coerceIn(0, 100)) }
+                }
+            }
+            volumeProvider = provider
+
+            val session = MediaSession(this, "AlFurqanAdhanSession").apply {
+                setPlaybackToRemote(provider)
+                setPlaybackState(
+                    PlaybackState.Builder()
+                        .setActions(PlaybackState.ACTION_STOP or PlaybackState.ACTION_PAUSE)
+                        .setState(PlaybackState.STATE_PLAYING, 0L, 1f)
+                        .build()
+                )
+                setCallback(object : MediaSession.Callback() {
+                    override fun onStop() {
+                        stopAdhanAndSelf(completedNaturally = false)
+                    }
+
+                    override fun onPause() {
+                        stopAdhanAndSelf(completedNaturally = false)
+                    }
+                })
+                isActive = true
+            }
+            mediaSession = session
+        } catch (_: Exception) {}
+    }
+
+    private fun releaseMediaSession() {
+        try { mediaSession?.isActive = false } catch (_: Exception) {}
+        try { mediaSession?.release() } catch (_: Exception) {}
+        mediaSession = null
+        volumeProvider = null
+    }
+
+    private fun handleHardwareVolumeAdjust(direction: Int) {
+        activeSettings = AdhanSettingsStore.load(this)
+        if (activeSettings.stopWithVolumeKeys) {
+            stopAdhanAndSelf(completedNaturally = false)
+            return
+        }
+        val step = if (direction > 0) 10 else -10
+        val nextVol = (activeSettings.volumePercent + step).coerceIn(0, 100)
+        applyVolumePercentDirect(nextVol)
+        AdhanSettingsStore.update(this) { it.copy(volumePercent = nextVol) }
+        try {
+            val stream = if (resolvedUsage == AudioAttributes.USAGE_MEDIA) {
+                AudioManager.STREAM_MUSIC
+            } else {
+                AudioManager.STREAM_ALARM
+            }
+            audioManager?.adjustStreamVolume(stream, direction, AudioManager.FLAG_SHOW_UI)
+        } catch (_: Exception) {}
+    }
+
+    private fun applyVolumePercentDirect(percent: Int) {
+        val clamped = percent.coerceIn(0, 100)
+        activeSettings = activeSettings.copy(volumePercent = clamped)
+        fadeRunnable?.let { mainHandler.removeCallbacks(it) }
+        fadeRunnable = null
+        val v = (clamped / 100f).coerceIn(0f, 1f)
+        try {
+            mediaPlayer?.setVolume(v, v)
+        } catch (_: Exception) {}
+        try {
+            volumeProvider?.currentVolume = clamped
+        } catch (_: Exception) {}
     }
 
     private fun resolveAdhanUsage(): Int {
@@ -476,6 +601,169 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         }
     }
 
+    /**
+     * Plays Sheikh Al-Shaarawy's Post-Adhan Duaa ("اللهم رب هذه الدعوة التامة...")
+     * from offline cache or verified Archive stream, with instant Arabic TTS fallback if offline.
+     */
+    private fun playPostAdhanShaarawyVoice() {
+        if (!isServicePlaying) return
+        stopVibration()
+        cancelPrepareTimeout()
+
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        try {
+            nm.notify(
+                NOTIFICATION_ID,
+                buildForegroundNotification(currentPrayerName, "دعاء ما بعد الأذان", "الشيخ محمد متولي الشعراوي")
+            )
+        } catch (_: Exception) {}
+
+        val safetyRunnable = Runnable {
+            if (isPlayingPostAdhan && isServicePlaying) {
+                stopAdhanAndSelf(completedNaturally = false)
+            }
+        }
+        postAdhanSafetyRunnable = safetyRunnable
+        mainHandler.postDelayed(safetyRunnable, 32_000L)
+
+        val cachedShaarawy = AdhanAudioCacheManager.getCustomCachedFileIfValid(
+            this,
+            AdhanAudioCacheManager.CUSTOM_KEY_SHAARAWY_DUAA
+        )
+        if (cachedShaarawy != null) {
+            playPostAdhanAudioSource(Uri.fromFile(cachedShaarawy), headers = null)
+            return
+        }
+
+        AdhanAudioCacheManager.prefetchCustomAsync(
+            this,
+            AdhanAudioCacheManager.CUSTOM_KEY_SHAARAWY_DUAA,
+            AdhanAudioCacheManager::buildShaarawyPostAdhanCandidates
+        )
+
+        Thread {
+            val resolvedUrl = try {
+                val candidates = AdhanAudioCacheManager.buildShaarawyPostAdhanCandidates()
+                candidates.firstNotNullOfOrNull { AdhanAudioCacheManager.resolveWorkingAudioUrl(it) }
+            } catch (_: Exception) {
+                null
+            }
+            mainHandler.post {
+                if (!isServicePlaying || !isPlayingPostAdhan) return@post
+                if (resolvedUrl != null) {
+                    playPostAdhanAudioSource(
+                        Uri.parse(resolvedUrl),
+                        headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
+                    )
+                } else {
+                    speakPostAdhanTtsFallback()
+                }
+            }
+        }.start()
+    }
+
+    private fun playPostAdhanAudioSource(uri: Uri, headers: Map<String, String>?) {
+        try {
+            try { mediaPlayer?.release() } catch (_: Exception) {}
+            mediaPlayer = null
+
+            var isPrepared = false
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(buildPlaybackAttributes())
+                if (headers != null) {
+                    setDataSource(applicationContext, uri, headers)
+                } else {
+                    setDataSource(applicationContext, uri)
+                }
+                setOnPreparedListener { player ->
+                    isPrepared = true
+                    cancelPrepareTimeout()
+                    if (!isServicePlaying) {
+                        try { player.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
+                    }
+                    val v = (activeSettings.volumePercent / 100f).coerceIn(0f, 1f)
+                    try { player.setVolume(v, v) } catch (_: Exception) {}
+                    player.start()
+                }
+                setOnCompletionListener {
+                    stopAdhanAndSelf(completedNaturally = false)
+                }
+                setOnErrorListener { _, _, _ ->
+                    cancelPrepareTimeout()
+                    speakPostAdhanTtsFallback()
+                    true
+                }
+            }
+            mediaPlayer = mp
+            schedulePrepareTimeout(4500L) {
+                if (isServicePlaying && !isPrepared) {
+                    try { mp.release() } catch (_: Exception) {}
+                    if (mediaPlayer === mp) mediaPlayer = null
+                    speakPostAdhanTtsFallback()
+                }
+            }
+            mp.prepareAsync()
+        } catch (_: Exception) {
+            speakPostAdhanTtsFallback()
+        }
+    }
+
+    private fun speakPostAdhanTtsFallback() {
+        if (!isServicePlaying) return
+        val fullDuaa = "اللَّهُمَّ رَبَّ هَذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ، آتِ سَيِّدَنَا مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ، وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ"
+        try {
+            postAdhanTts?.stop()
+            postAdhanTts?.shutdown()
+        } catch (_: Exception) {}
+
+        var ttsRef: TextToSpeech? = null
+        ttsRef = TextToSpeech(applicationContext) { status ->
+            mainHandler.post {
+                if (!isServicePlaying || !isPlayingPostAdhan) {
+                    try { ttsRef?.shutdown() } catch (_: Exception) {}
+                    return@post
+                }
+                if (status != TextToSpeech.SUCCESS) {
+                    stopAdhanAndSelf(completedNaturally = false)
+                    return@post
+                }
+                val engine = ttsRef ?: return@post
+                try {
+                    engine.language = Locale("ar")
+                    engine.setAudioAttributes(buildPlaybackAttributes())
+                    engine.setSpeechRate(0.86f)
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) = Unit
+                        override fun onDone(utteranceId: String?) {
+                            mainHandler.post { stopAdhanAndSelf(completedNaturally = false) }
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            mainHandler.post { stopAdhanAndSelf(completedNaturally = false) }
+                        }
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            mainHandler.post { stopAdhanAndSelf(completedNaturally = false) }
+                        }
+                    })
+                    val params = Bundle().apply {
+                        putFloat(
+                            TextToSpeech.Engine.KEY_PARAM_VOLUME,
+                            (activeSettings.volumePercent / 100f).coerceIn(0.15f, 1f)
+                        )
+                    }
+                    val res = engine.speak(fullDuaa, TextToSpeech.QUEUE_FLUSH, params, "post_adhan_duaa_utt")
+                    if (res == TextToSpeech.ERROR) {
+                        stopAdhanAndSelf(completedNaturally = false)
+                    }
+                } catch (_: Exception) {
+                    stopAdhanAndSelf(completedNaturally = false)
+                }
+            }
+        }
+        postAdhanTts = ttsRef
+    }
+
     private fun schedulePrepareTimeout(delayMs: Long, onTimeout: () -> Unit) {
         cancelPrepareTimeout()
         val r = Runnable { onTimeout() }
@@ -514,7 +802,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
 
-            val duaaText = "«اللَّهُمَّ رَبَّ هَذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ، آتِ مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ، وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ»"
+            val duaaText = "«اللَّهُمَّ رَبَّ هَذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ، آتِ سَيِّدَنَا مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ، وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ»"
             val builder = NotificationCompat.Builder(this, duaaChannelId)
                 .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
                 .setColor(0xFF0B6B46.toInt())
@@ -532,8 +820,21 @@ class AdhanPlaybackService : Service(), SensorEventListener {
     }
 
     private fun stopAdhanAndSelf(completedNaturally: Boolean = false) {
+        if (completedNaturally && !isPlayingPostAdhan && activeSettings.autoPostAdhanDuaa && activeSettings.postAdhanVoiceEnabled) {
+            isPlayingPostAdhan = true
+            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            try { mediaPlayer?.release() } catch (_: Exception) {}
+            mediaPlayer = null
+            showPostAdhanDuaaNotification()
+            playPostAdhanShaarawyVoice()
+            return
+        }
+
+        isPlayingPostAdhan = false
         isServicePlaying = false
         cancelPrepareTimeout()
+        postAdhanSafetyRunnable?.let { mainHandler.removeCallbacks(it) }
+        postAdhanSafetyRunnable = null
         fadeRunnable?.let { mainHandler.removeCallbacks(it) }
         fadeRunnable = null
         stopVibration()
@@ -547,6 +848,13 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         } catch (_: Exception) {}
         mediaPlayer = null
 
+        try {
+            postAdhanTts?.stop()
+            postAdhanTts?.shutdown()
+        } catch (_: Exception) {}
+        postAdhanTts = null
+
+        releaseMediaSession()
         abandonAudioFocus()
         releaseWakeLock()
 
@@ -599,14 +907,20 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val title = if (isPlayingPostAdhan) {
+            "🤲 دعاء ما بعد أذان $prayerName"
+        } else {
+            "حان الآن موعد أذان $prayerName"
+        }
+
         val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
             .setColor(0xFF0B6B46.toInt())
-            .setContentTitle("حان الآن موعد أذان $prayerName")
+            .setContentTitle(title)
             .setContentText("أقم صلاتك • $muezzinName ($cityName)")
             .setStyle(
                 NotificationCompat.BigTextStyle().bigText(
-                    "حان الآن موعد أذان $prayerName حسب توقيت $cityName\n" +
+                    "$title ($cityName)\n" +
                     "بصوت: $muezzinName\n" +
                     "«اللهم رب هذه الدعوة التامة والصلاة القائمة، آت سيدنا محمداً الوسيلة والفضيلة»"
                 )
@@ -615,7 +929,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setContentIntent(openPendingIntent)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "✕ إيقاف الأذان", stopPendingIntent)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "✕ إيقاف", stopPendingIntent)
 
         AdhanSettingsStore.getRoyalLargeIconBitmap(this)?.let { builder.setLargeIcon(it) }
         return builder.build()
@@ -632,6 +946,8 @@ class AdhanPlaybackService : Service(), SensorEventListener {
 
         const val ACTION_START_ADHAN = "com.example.prayer.ACTION_START_ADHAN"
         const val ACTION_STOP_ADHAN = "com.example.prayer.ACTION_STOP_ADHAN"
+        const val ACTION_UPDATE_VOLUME = "com.example.prayer.ACTION_UPDATE_VOLUME"
+        const val ACTION_TEST_POST_ADHAN_DUAA = "com.example.prayer.ACTION_TEST_POST_ADHAN_DUAA"
 
         const val EXTRA_PRAYER_NAME = "extra_prayer_name"
         const val EXTRA_CITY_NAME = "extra_city_name"
@@ -640,6 +956,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         const val EXTRA_AUDIO_URL = "extra_audio_url"
         const val EXTRA_FALLBACK_URLS = "extra_fallback_urls"
         const val EXTRA_CUSTOM_AUDIO_PATH = "extra_custom_audio_path"
+        const val EXTRA_VOLUME_PERCENT = "extra_volume_percent"
 
         @Volatile
         var isServicePlaying: Boolean = false
@@ -670,6 +987,31 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             } else {
                 context.startService(intent)
             }
+        }
+
+        fun updateVolume(context: Context, volumePercent: Int) {
+            if (!isServicePlaying) return
+            val intent = Intent(context, AdhanPlaybackService::class.java).apply {
+                action = ACTION_UPDATE_VOLUME
+                putExtra(EXTRA_VOLUME_PERCENT, volumePercent.coerceIn(0, 100))
+            }
+            try {
+                context.startService(intent)
+            } catch (_: Exception) {}
+        }
+
+        fun playPostAdhanPreview(context: Context, prayerName: String = "الظهر") {
+            val intent = Intent(context, AdhanPlaybackService::class.java).apply {
+                action = ACTION_TEST_POST_ADHAN_DUAA
+                putExtra(EXTRA_PRAYER_NAME, prayerName)
+            }
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            } catch (_: Exception) {}
         }
 
         fun stop(context: Context) {

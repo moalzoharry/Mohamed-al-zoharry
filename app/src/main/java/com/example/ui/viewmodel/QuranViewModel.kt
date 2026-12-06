@@ -556,6 +556,29 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
         val clamped = percent.coerceIn(0, 100)
         prayerRepository.updateAdhanSettings { it.copy(volumePercent = clamped) }
         prayerRepository.adhanPlayer.updateActiveVolume(clamped)
+        com.example.prayer.AdhanPlaybackService.updateVolume(getApplication(), clamped)
+    }
+
+    fun adjustActiveAdhanVolume(direction: Int) {
+        val app = getApplication<Application>()
+        val delta = if (direction > 0) 10 else -10
+        val current = adhanSettings.value.volumePercent
+        val updated = (current + delta).coerceIn(0, 100)
+        setAdhanVolumePercent(updated)
+        try {
+            val am = app.getSystemService(android.content.Context.AUDIO_SERVICE) as android.media.AudioManager
+            val stream = if (adhanSettings.value.smartAudioStreamSafety && am.getStreamVolume(android.media.AudioManager.STREAM_ALARM) == 0) {
+                android.media.AudioManager.STREAM_MUSIC
+            } else {
+                android.media.AudioManager.STREAM_ALARM
+            }
+            am.adjustStreamVolume(stream, direction, android.media.AudioManager.FLAG_SHOW_UI)
+        } catch (_: Exception) {}
+    }
+
+    fun previewPostAdhanDuaa() {
+        prayerRepository.adhanPlayer.stop()
+        com.example.prayer.AdhanPlaybackService.playPostAdhanPreview(getApplication())
     }
 
     fun playMuezzinPreview(muezzin: AdhanMuezzin) {

@@ -108,6 +108,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import com.example.R
 import com.example.ui.viewmodel.QuranViewModel
+import kotlin.math.cos
+import kotlin.math.sin
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -1667,7 +1669,7 @@ private fun SparklingGoldenMushafEmblem(
             brush = Brush.radialGradient(
                 colors = listOf(
                     Color(0xFFFFE38E).copy(alpha = glowPulse),
-                    Color(0xFFD4AF37).copy(alpha = glowPulse * 0.35f),
+                    Color(0xFFD4AF37).copy(alpha = glowPulse * 0.38f),
                     Color.Transparent
                 ),
                 center = Offset(cx, cy),
@@ -1678,7 +1680,15 @@ private fun SparklingGoldenMushafEmblem(
         )
 
         // Subtle Islamic Octagram Ring behind the Book
-        val frameR = w * 0.41f
+        val frameR = w * 0.43f
+        drawCircle(
+            brush = Brush.linearGradient(
+                colors = listOf(Color(0xFFFFF2B2), Color(0xFFD4AF37), Color(0xFF9E700A))
+            ),
+            radius = frameR,
+            center = Offset(cx, cy),
+            style = Stroke(width = 2.6f)
+        )
         drawRect(
             color = Color(0xFFFFE394).copy(alpha = 0.28f),
             topLeft = Offset(cx - frameR * 0.65f, cy - frameR * 0.65f),
@@ -1686,11 +1696,74 @@ private fun SparklingGoldenMushafEmblem(
             style = Stroke(width = 1.6f)
         )
 
+        // Helper for luminous creamy natural Pearl
+        fun drawMushafPearl(center: Offset, radius: Float, phase: Float) {
+            drawCircle(
+                color = Color(0xFFB8860B),
+                radius = radius * 1.24f,
+                center = center
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White,
+                        Color(0xFFFFFBF0),
+                        Color(0xFFE8DFC8),
+                        Color(0xFFC4B69C)
+                    ),
+                    center = Offset(center.x - radius * 0.25f, center.y - radius * 0.25f),
+                    radius = radius * 1.4f
+                ),
+                radius = radius,
+                center = center
+            )
+            drawCircle(
+                color = Color.White.copy(alpha = 0.65f + 0.35f * phase),
+                radius = radius * 0.32f,
+                center = Offset(center.x - radius * 0.3f, center.y - radius * 0.3f)
+            )
+        }
+
+        // Helper for faceted royal Jewel (Emerald, Ruby, Diamond) + twinkling 4-point flare
+        fun drawMushafJewel(center: Offset, radius: Float, gemColor: Color, twinkle: Float) {
+            drawCircle(
+                color = Color(0xFFFFD54F),
+                radius = radius * 1.32f,
+                center = center
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.92f),
+                        gemColor,
+                        gemColor.copy(alpha = 0.72f)
+                    ),
+                    center = Offset(center.x - radius * 0.2f, center.y - radius * 0.2f),
+                    radius = radius * 1.25f
+                ),
+                radius = radius,
+                center = center
+            )
+            val flareR = radius * (1.35f + twinkle * 1.15f)
+            val path = Path().apply {
+                moveTo(center.x, center.y - flareR)
+                lineTo(center.x + flareR * 0.16f, center.y - flareR * 0.16f)
+                lineTo(center.x + flareR, center.y)
+                lineTo(center.x + flareR * 0.16f, center.y + flareR * 0.16f)
+                lineTo(center.x, center.y + flareR)
+                lineTo(center.x - flareR * 0.16f, center.y + flareR * 0.16f)
+                lineTo(center.x - flareR, center.y)
+                lineTo(center.x - flareR * 0.16f, center.y - flareR * 0.16f)
+                close()
+            }
+            drawPath(path, color = Color.White.copy(alpha = 0.35f + 0.65f * twinkle))
+        }
+
         // Golden Outer Cover (Open Book Base)
-        val coverLeft = w * 0.12f
-        val coverRight = w * 0.88f
+        val coverLeft = w * 0.14f
+        val coverRight = w * 0.86f
         val coverTop = h * 0.34f
-        val coverBottom = h * 0.78f
+        val coverBottom = h * 0.77f
         val coverPath = Path().apply {
             moveTo(coverLeft, coverTop)
             lineTo(cx, coverTop + h * 0.05f)
@@ -1756,33 +1829,43 @@ private fun SparklingGoldenMushafEmblem(
 
         // Hanging Silk Bookmark Ribbon under Center Spine
         val ribbon = Path().apply {
-            moveTo(cx - w * 0.03f, coverBottom - h * 0.01f)
-            lineTo(cx + w * 0.03f, coverBottom - h * 0.01f)
-            lineTo(cx + w * 0.03f, h * 0.90f)
-            lineTo(cx, h * 0.85f)
-            lineTo(cx - w * 0.03f, h * 0.90f)
+            moveTo(cx - w * 0.028f, coverBottom - h * 0.01f)
+            lineTo(cx + w * 0.028f, coverBottom - h * 0.01f)
+            lineTo(cx + w * 0.028f, h * 0.87f)
+            lineTo(cx, h * 0.82f)
+            lineTo(cx - w * 0.028f, h * 0.87f)
             close()
         }
         drawPath(ribbon, color = Color(0xFFFFD86B))
 
-        // Twinkling 4-Point Sparkling Stars around the Sacred Book
-        fun drawSparkle(center: Offset, radius: Float, alpha: Float) {
-            val path = Path().apply {
-                moveTo(center.x, center.y - radius)
-                quadraticTo(center.x, center.y, center.x + radius, center.y)
-                quadraticTo(center.x, center.y, center.x, center.y + radius)
-                quadraticTo(center.x, center.y, center.x - radius, center.y)
-                quadraticTo(center.x, center.y, center.x, center.y - radius)
-                close()
+        // Jeweled & Pearl Crown Halo encircling the Holy Mushaf
+        val jewelR = w * 0.044f
+        val pearlR = w * 0.030f
+        for (idx in 0 until 12) {
+            val angleDeg = idx * 30.0 - 90.0
+            val rad = Math.toRadians(angleDeg)
+            val px = cx + (frameR * cos(rad)).toFloat()
+            val py = cy + (frameR * sin(rad)).toFloat()
+            when (idx % 3) {
+                0 -> {
+                    val gemColor = when (idx) {
+                        0, 6 -> Color(0xFF10B981) // Emerald top & bottom
+                        3, 9 -> Color(0xFFE11D48) // Ruby left & right
+                        else -> Color(0xFFE0F7FA) // Diamond
+                    }
+                    val twinkle = if (idx % 2 == 0) twinkleA else twinkleB
+                    drawMushafJewel(Offset(px, py), jewelR, gemColor, twinkle)
+                }
+                else -> {
+                    val pearlGlow = if (idx % 2 == 0) twinkleB else twinkleA
+                    drawMushafPearl(Offset(px, py), pearlR, pearlGlow)
+                }
             }
-            drawPath(path, color = Color(0xFFFFF8DC).copy(alpha = alpha))
         }
 
-        drawSparkle(Offset(w * 0.22f, h * 0.18f), w * 0.085f, twinkleA)
-        drawSparkle(Offset(w * 0.81f, h * 0.20f), w * 0.075f, twinkleB)
-        drawSparkle(Offset(w * 0.50f, h * 0.12f), w * 0.095f, (twinkleA + twinkleB) * 0.5f)
-        drawSparkle(Offset(w * 0.11f, h * 0.62f), w * 0.055f, twinkleB)
-        drawSparkle(Offset(w * 0.89f, h * 0.64f), w * 0.060f, twinkleA)
+        // Corner faceted Diamonds flanking the Golden Mushaf
+        drawMushafJewel(Offset(w * 0.19f, h * 0.18f), jewelR * 0.85f, Color(0xFFE0F7FA), twinkleA)
+        drawMushafJewel(Offset(w * 0.81f, h * 0.18f), jewelR * 0.85f, Color(0xFFE0F7FA), twinkleB)
     }
 }
 

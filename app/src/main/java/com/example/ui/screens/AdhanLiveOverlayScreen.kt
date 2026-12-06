@@ -30,8 +30,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CompassCalibration
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -42,6 +44,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -113,6 +116,7 @@ fun AdhanLiveOverlayScreen(
     onDismiss: () -> Unit,
     onNavigateToQibla: () -> Unit,
     onStartPrayer: (PrayerType) -> Unit,
+    onStartQuranReading: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     BackHandler {
@@ -268,15 +272,32 @@ fun AdhanLiveOverlayScreen(
                             color = QuranGold
                         )
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
 
-                        Text(
-                            text = "«أقم صلاتك تنعم بحياتك • وتطمئن بها القلوب»",
-                            fontFamily = TajawalFontFamily,
-                            fontSize = 12.sp,
-                            color = Color.White.copy(alpha = 0.85f),
-                            textAlign = TextAlign.Center
-                        )
+                        Surface(
+                            shape = RoundedCornerShape(50.dp),
+                            color = Color.White.copy(alpha = 0.12f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.VolumeUp,
+                                    contentDescription = null,
+                                    tint = QuranGold,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "أزرار صوت الهاتف تُعلي وتوطّي الأذان حتى والشاشة مقفولة",
+                                    fontFamily = TajawalFontFamily,
+                                    fontSize = 10.5.sp,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -361,7 +382,7 @@ fun AdhanLiveOverlayScreen(
 
                 Spacer(modifier = Modifier.height(10.dp))
 
-                // 4. ACTION BUTTONS: QIBLA, START PRAYER, STOP ADHAN
+                // 4. 3 PRIMARY ACTION BUTTONS: START PRAYER, START QURAN READING, CLOSE WINDOW (+ QIBLA)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -370,34 +391,7 @@ fun AdhanLiveOverlayScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // 1. Qibla Button (تحديد القبلة)
-                        Button(
-                            onClick = {
-                                onStopAdhan()
-                                onDismiss()
-                                onNavigateToQibla()
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = IslamicGreen
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(50.dp)
-                                .testTag("adhan_overlay_qibla_button")
-                        ) {
-                            Text(text = "🕋", fontSize = 16.sp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "تحديد القبلة",
-                                fontFamily = TajawalFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
-                                color = Color.White
-                            )
-                        }
-
-                        // 2. Start Prayer Button (بدء الصلاة)
+                        // 1. Start Prayer Button (بدء الصلاة)
                         Button(
                             onClick = {
                                 showPrayerCompanionDialog = true
@@ -421,37 +415,103 @@ fun AdhanLiveOverlayScreen(
                                 color = Color.Black
                             )
                         }
+
+                        // 2. Start Quran Reading Button (بدء قراءة القرآن)
+                        Button(
+                            onClick = {
+                                onStopAdhan()
+                                onDismiss()
+                                onStartQuranReading()
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = IslamicGreen
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(50.dp)
+                                .testTag("adhan_overlay_quran_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MenuBook,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "قراءة القرآن",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp,
+                                color = Color.White
+                            )
+                        }
                     }
 
-                    // 3. Stop Adhan / Cancel playback
-                    OutlinedButton(
-                        onClick = {
-                            onStopAdhan()
-                            onDismiss()
-                        },
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(
-                            contentColor = Color.White
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(44.dp)
-                            .testTag("adhan_overlay_stop_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Stop,
-                            contentDescription = "إيقاف الأذان",
-                            tint = Color(0xFFFF6B6B),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "إيقاف صوت الأذان وإغلاق الشاشة",
-                            fontFamily = TajawalFontFamily,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 13.sp,
-                            color = Color.White
-                        )
+                        // 3. Close Window & Stop Adhan (غلق النافذة)
+                        OutlinedButton(
+                            onClick = {
+                                onStopAdhan()
+                                onDismiss()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.Black.copy(alpha = 0.38f),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .weight(1.45f)
+                                .height(48.dp)
+                                .testTag("adhan_overlay_stop_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Stop,
+                                contentDescription = "غلق النافذة وإيقاف الأذان",
+                                tint = Color(0xFFFF6B6B),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "غلق النافذة وإيقاف الأذان",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.5.sp,
+                                color = Color.White
+                            )
+                        }
+
+                        // Bonus Qibla shortcut
+                        OutlinedButton(
+                            onClick = {
+                                onStopAdhan()
+                                onDismiss()
+                                onNavigateToQibla()
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.Black.copy(alpha = 0.35f),
+                                contentColor = QuranGold
+                            ),
+                            modifier = Modifier
+                                .weight(0.75f)
+                                .height(48.dp)
+                                .testTag("adhan_overlay_qibla_button")
+                        ) {
+                            Text(text = "🕋", fontSize = 14.sp)
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "القبلة",
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp,
+                                color = QuranGold
+                            )
+                        }
                     }
                 }
             }

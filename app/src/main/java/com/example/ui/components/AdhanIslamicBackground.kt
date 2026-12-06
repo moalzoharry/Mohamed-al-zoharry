@@ -7,27 +7,28 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import com.example.R
 import com.example.prayer.PrayerType
 
 /**
  * Rich Islamic artistic backgrounds tailored specifically for each of the 5 daily prayers:
- * - Fajr: Celestial dawn indigo & morning horizon gold with crescent moon
- * - Dhuhr: Sunlit marble arches, radiant midday emerald & golden arabesque rosette
- * - Asr: Warm golden hour amber & dusk mosque dome silhouettes
- * - Maghrib: Twilight crimson, purple horizon & tranquil sunset mosque silhouette
- * - Isha: Deep velvety starry midnight sapphire & illuminated Kaaba/mosque minarets
+ * Layers high-resolution Masjid al-Haram / Masjid an-Nabawi / Islamic calligraphy artwork
+ * with a prayer-calibrated atmospheric scrim, celestial stars, and golden dome silhouettes.
  */
 @Composable
 fun AdhanIslamicBackground(
@@ -115,11 +116,48 @@ fun AdhanIslamicBackground(
         }
     }
 
+    val wallpaperDrawable = when (wallpaperStyle) {
+        com.example.prayer.AdhanWallpaperStyle.MAKKAH_NIGHT -> R.drawable.islamic_wallpaper_kaaba
+        com.example.prayer.AdhanWallpaperStyle.EMERALD_HARAM -> R.drawable.islamic_wallpaper_madina
+        com.example.prayer.AdhanWallpaperStyle.DAWN_GOLD,
+        com.example.prayer.AdhanWallpaperStyle.ROSE_SUNSET -> R.drawable.islamic_museum_banner
+        com.example.prayer.AdhanWallpaperStyle.PRAYER_DYNAMIC -> when (prayerType) {
+            PrayerType.ISHA, PrayerType.DHUHR -> R.drawable.islamic_wallpaper_kaaba
+            PrayerType.FAJR, PrayerType.SUNRISE, PrayerType.ASR -> R.drawable.islamic_wallpaper_madina
+            PrayerType.MAGHRIB, PrayerType.SUNSET -> R.drawable.islamic_museum_banner
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(Brush.verticalGradient(gradientColors))
     ) {
+        // Real Islamic sanctuary wallpaper backdrop subtly blended into the prayer theme
+        Image(
+            painter = painterResource(id = wallpaperDrawable),
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier
+                .fillMaxSize()
+                .alpha(0.36f)
+        )
+
+        // Contrast-preserving atmospheric scrim over photography
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            gradientColors.first().copy(alpha = 0.72f),
+                            gradientColors[gradientColors.size / 2].copy(alpha = 0.52f),
+                            gradientColors.first().copy(alpha = 0.85f)
+                        )
+                    )
+                )
+        )
+
         // Decorative canvas with Islamic arches, stars, and minaret silhouettes
         Canvas(modifier = Modifier.fillMaxSize()) {
             drawIslamicScenery(prayerType, pulse)

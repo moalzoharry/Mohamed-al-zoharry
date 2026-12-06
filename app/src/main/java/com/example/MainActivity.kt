@@ -139,6 +139,7 @@ class MainActivity : ComponentActivity() {
                 val prayerId = intent.getStringExtra(com.example.prayer.PrayerAlarmReceiver.EXTRA_PRAYER_ID)
                 val pType = com.example.prayer.PrayerType.values().firstOrNull { it.id == prayerId }
                     ?: com.example.prayer.PrayerType.DHUHR
+                updateLockScreenAdhanWindowFlags(viewModel.adhanSettings.value.wakeLockScreenOnAdhan)
                 viewModel.activeAdhanOverlayPrayer.value = pType
                 pendingScreenRoute.value = QuranScreen.PrayerTimes
             }
@@ -164,13 +165,50 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun updateLockScreenAdhanWindowFlags(enabled: Boolean) {
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(enabled)
+                setTurnScreenOn(enabled)
+            } else {
+                @Suppress("DEPRECATION")
+                if (enabled) {
+                    window.addFlags(
+                        android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                            android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    )
+                } else {
+                    window.clearFlags(
+                        android.view.WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                            android.view.WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                    )
+                }
+            }
+            if (enabled) {
+                window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            } else {
+                window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        } catch (_: Exception) {}
+    }
+
     override fun onKeyDown(keyCode: Int, event: android.view.KeyEvent?): Boolean {
         if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
             val adhanPlaying = com.example.prayer.AdhanPlaybackService.isServicePlaying ||
-                viewModel.adhanPlayerState.value.isPlaying
-            if (adhanPlaying && viewModel.adhanSettings.value.stopWithVolumeKeys) {
-                viewModel.stopAdhanPreview()
-                viewModel.closeAdhanOverlay()
+                viewModel.adhanPlayerState.value.isPlaying ||
+                viewModel.activeAdhanOverlayPrayer.value != null
+            if (adhanPlaying) {
+                if (viewModel.adhanSettings.value.stopWithVolumeKeys) {
+                    viewModel.stopAdhanPreview()
+                    viewModel.closeAdhanOverlay()
+                } else {
+                    val direction = if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP) {
+                        android.media.AudioManager.ADJUST_RAISE
+                    } else {
+                        android.media.AudioManager.ADJUST_LOWER
+                    }
+                    viewModel.adjustActiveAdhanVolume(direction)
+                }
                 return true
             }
             if (viewModel.isVolumeKeyTasbihEnabled.value) {
@@ -297,6 +335,12 @@ class MainActivity : ComponentActivity() {
             }
 
             val activeAdhanOverlayPrayer by viewModel.activeAdhanOverlayPrayer.collectAsState()
+            val adhanAdvSettings by viewModel.adhanSettings.collectAsState()
+            LaunchedEffect(activeAdhanOverlayPrayer, adhanAdvSettings.wakeLockScreenOnAdhan) {
+                updateLockScreenAdhanWindowFlags(
+                    activeAdhanOverlayPrayer != null && adhanAdvSettings.wakeLockScreenOnAdhan
+                )
+            }
             val homeListState = rememberLazyListState()
 
             // RTL support for authentic Arabic Quranic experience
@@ -812,19 +856,30 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
 
+                            val lastReadProgress by viewModel.lastRead.collectAsState()
+
                             AdhanLiveOverlayScreen(
                                 prayerType = prayerType,
                                 schedule = prayerSchedule,
                                 muezzinName = if (customMuezzin.isEnabled && customMuezzin.filePath.isNotEmpty()) customMuezzin.name else selectedMuezzin.nameArabic,
-                                isPlaying = adhanPlayerState.isPlaying,
+                                isPlaying = adhanPlayerState.isPlaying || com.example.prayer.AdhanPlaybackService.isServicePlaying,
                                 wallpaperStyle = advSettings.wallpaperStyle,
                                 onStopAdhan = { viewModel.stopAdhanPreview() },
                                 onDismiss = { viewModel.closeAdhanOverlay() },
                                 onNavigateToQibla = {
+                                    viewModel.closeAdhanOverlay()
                                     screenStack = screenStack + QuranScreen.Qibla
                                 },
                                 onStartPrayer = {
+                                    viewModel.closeAdhanOverlay()
                                     screenStack = screenStack + QuranScreen.Adhkar(AdhkarCategory.AFTER_PRAYER)
+                                },
+                                onStartQuranReading = {
+                                    val targetSurah = lastReadProgress?.surahNumber ?: 1
+                                    val targetAyah = lastReadProgress?.ayahNumber ?: 1
+                                    viewModel.closeAdhanOverlay()
+                                    viewModel.loadSurah(targetSurah, targetAyah)
+                                    screenStack = screenStack + QuranScreen.Reader(targetSurah, targetAyah)
                                 }
                             )
                         }

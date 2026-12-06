@@ -48,7 +48,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             prayerId = prayerId,
             prayerName = prayerName,
             cityName = cityName,
-            openFloatingOnTap = settings.floatingAdhanEnabled && prayerType.hasAdhan
+            openFloatingOnTap = settings.floatingAdhanEnabled && prayerType.hasAdhan,
+            wakeLockScreen = settings.wakeLockScreenOnAdhan && settings.floatingAdhanEnabled && prayerType.hasAdhan
         )
 
         if (prayerType.hasAdhan && (alertMode == AdhanAlertMode.FULL_ADHAN || alertMode == AdhanAlertMode.TAKBEER_ONLY)) {
@@ -65,7 +66,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     }
                     context.startActivity(overlayIntent)
                 } catch (_: Exception) {
-                    // On Android 10+ background activity launch restrictions, notification tap opens the overlay
+                    // On Android 10+ background activity launch restrictions, FullScreenIntent / notification tap opens overlay
                 }
             }
         }
@@ -143,7 +144,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         prayerId: String,
         prayerName: String,
         cityName: String,
-        openFloatingOnTap: Boolean
+        openFloatingOnTap: Boolean,
+        wakeLockScreen: Boolean = false
     ) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channelId = "prayer_adhan_channel_v2"
@@ -166,7 +168,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 action = ACTION_OPEN_ADHAN_OVERLAY
                 putExtra(EXTRA_PRAYER_ID, prayerId)
             }
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -225,7 +227,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                     "«اللهم رب هذه الدعوة التامة والصلاة القائمة، آت سيدنا محمداً الوسيلة والفضيلة وابعثه مقاماً محموداً الذي وعدته»"
                 )
             )
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(if (wakeLockScreen) NotificationCompat.PRIORITY_MAX else NotificationCompat.PRIORITY_HIGH)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
@@ -244,6 +246,11 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
                 com.example.util.LocalizationManager.getActionSettings(lang),
                 settingsPendingIntent
             )
+
+        if (wakeLockScreen) {
+            builder.setCategory(NotificationCompat.CATEGORY_ALARM)
+            builder.setFullScreenIntent(pendingIntent, true)
+        }
 
         AdhanSettingsStore.getRoyalLargeIconBitmap(context)?.let { builder.setLargeIcon(it) }
         com.example.reminder.NotificationPolicyManager.applyAutoDismissTimeout(context, builder, isPersistent = false)

@@ -126,10 +126,12 @@ data class AdhanAdvancedSettings(
     val fadeInEnabled: Boolean = true,
     val vibrationDuration: AdhanVibrationDuration = AdhanVibrationDuration.SEC_5,
     val flipToSilence: Boolean = false,
-    val stopWithVolumeKeys: Boolean = true,
+    val stopWithVolumeKeys: Boolean = false,
     val floatingAdhanEnabled: Boolean = true,
+    val wakeLockScreenOnAdhan: Boolean = true,
     val fajrDedicatedAdhan: Boolean = true,
     val autoPostAdhanDuaa: Boolean = true,
+    val postAdhanVoiceEnabled: Boolean = true,
     val smartAudioStreamSafety: Boolean = true,
     val imsakMode: ImsakReminderMode = ImsakReminderMode.DAILY,
     val imsakOffsetMinutes: Int = 10,
@@ -199,10 +201,12 @@ object AdhanSettingsStore {
                 prefs.getString("adhan_vibration_duration", AdhanVibrationDuration.SEC_5.id)
             ),
             flipToSilence = prefs.getBoolean("adhan_flip_to_silence", false),
-            stopWithVolumeKeys = prefs.getBoolean("adhan_stop_volume_keys", true),
+            stopWithVolumeKeys = prefs.getBoolean("adhan_stop_volume_keys_v2", false),
             floatingAdhanEnabled = prefs.getBoolean("adhan_floating_enabled", true),
+            wakeLockScreenOnAdhan = prefs.getBoolean("adhan_wake_lock_screen", true),
             fajrDedicatedAdhan = prefs.getBoolean("adhan_fajr_dedicated", true),
             autoPostAdhanDuaa = prefs.getBoolean("adhan_auto_post_duaa", true),
+            postAdhanVoiceEnabled = prefs.getBoolean("adhan_post_voice_enabled", true),
             smartAudioStreamSafety = prefs.getBoolean("adhan_smart_stream_safety", true),
             imsakMode = ImsakReminderMode.fromId(
                 prefs.getString("adhan_imsak_mode", ImsakReminderMode.DAILY.id)
@@ -222,10 +226,12 @@ object AdhanSettingsStore {
             .putBoolean("adhan_fade_in_enabled", settings.fadeInEnabled)
             .putString("adhan_vibration_duration", settings.vibrationDuration.id)
             .putBoolean("adhan_flip_to_silence", settings.flipToSilence)
-            .putBoolean("adhan_stop_volume_keys", settings.stopWithVolumeKeys)
+            .putBoolean("adhan_stop_volume_keys_v2", settings.stopWithVolumeKeys)
             .putBoolean("adhan_floating_enabled", settings.floatingAdhanEnabled)
+            .putBoolean("adhan_wake_lock_screen", settings.wakeLockScreenOnAdhan)
             .putBoolean("adhan_fajr_dedicated", settings.fajrDedicatedAdhan)
             .putBoolean("adhan_auto_post_duaa", settings.autoPostAdhanDuaa)
+            .putBoolean("adhan_post_voice_enabled", settings.postAdhanVoiceEnabled)
             .putBoolean("adhan_smart_stream_safety", settings.smartAudioStreamSafety)
             .putString("adhan_imsak_mode", settings.imsakMode.id)
             .putInt("adhan_imsak_offset_min", settings.imsakOffsetMinutes.coerceIn(5, 45))

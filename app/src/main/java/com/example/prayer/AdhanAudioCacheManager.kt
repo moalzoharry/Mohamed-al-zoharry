@@ -33,6 +33,9 @@ object AdhanAudioCacheManager {
     private val _downloadingMuezzinIds = MutableStateFlow<Set<String>>(emptySet())
     val downloadingMuezzinIds: StateFlow<Set<String>> = _downloadingMuezzinIds.asStateFlow()
 
+    const val CUSTOM_KEY_SHAARAWY_DUAA = "post_adhan_shaarawy"
+    const val CUSTOM_KEY_ISLAM_KURSI = "islam_sobhi_ayat_al_kursi"
+
     private fun getCacheDir(context: Context): File {
         return File(context.applicationContext.filesDir, CACHE_DIR_NAME).apply {
             if (!exists()) mkdirs()
@@ -46,6 +49,16 @@ object AdhanAudioCacheManager {
     fun getCachedFileIfValid(context: Context, muezzinId: String?): File? {
         if (muezzinId.isNullOrBlank()) return null
         val file = getCachedFile(context, muezzinId)
+        return if (file.exists() && file.length() >= MIN_VALID_AUDIO_BYTES) file else null
+    }
+
+    fun getCustomCachedFile(context: Context, key: String): File {
+        return File(getCacheDir(context), "custom_${key}.audio")
+    }
+
+    fun getCustomCachedFileIfValid(context: Context, key: String): File? {
+        if (key.isBlank()) return null
+        val file = getCustomCachedFile(context, key)
         return if (file.exists() && file.length() >= MIN_VALID_AUDIO_BYTES) file else null
     }
 
@@ -83,6 +96,27 @@ object AdhanAudioCacheManager {
         }
     }
 
+    fun prefetchCustomAsync(
+        context: Context,
+        key: String,
+        candidatesProvider: () -> List<String>,
+        onComplete: ((Boolean) -> Unit)? = null
+    ) {
+        val appCtx = context.applicationContext
+        if (getCustomCachedFileIfValid(appCtx, key) != null) {
+            onComplete?.invoke(true)
+            return
+        }
+        if (_downloadingMuezzinIds.value.contains(key)) return
+
+        scope.launch {
+            _downloadingMuezzinIds.value = _downloadingMuezzinIds.value + key
+            val success = downloadCustomBlocking(appCtx, key, candidatesProvider()) != null
+            _downloadingMuezzinIds.value = _downloadingMuezzinIds.value - key
+            onComplete?.invoke(success)
+        }
+    }
+
     fun prefetchDefaultsIfNeeded(context: Context) {
         val appCtx = context.applicationContext
         refreshCacheIndex(appCtx)
@@ -99,6 +133,10 @@ object AdhanAudioCacheManager {
         if (settings.fajrDedicatedAdhan && selected != AdhanMuezzin.FAJR_SPECIAL) {
             prefetchAsync(appCtx, AdhanMuezzin.FAJR_SPECIAL)
         }
+        if (settings.postAdhanVoiceEnabled) {
+            prefetchCustomAsync(appCtx, CUSTOM_KEY_SHAARAWY_DUAA, ::buildShaarawyPostAdhanCandidates)
+        }
+        prefetchCustomAsync(appCtx, CUSTOM_KEY_ISLAM_KURSI, ::buildIslamSobhiKursiCandidates)
     }
 
     fun buildCandidateUrls(muezzin: AdhanMuezzin): List<String> {
@@ -107,12 +145,38 @@ object AdhanAudioCacheManager {
             addAll(muezzin.fallbackUrls)
         }.distinct()
         if (muezzin == AdhanMuezzin.NASSER_AL_QATAMI) {
-            val discovered = discoverArchiveNasserUrl()
+            val discovered = discoverArchiveAudioUrl("adhan.notifications", listOf("nasser", "qatami"))
             if (discovered != null && discovered !in base) {
                 return listOf(discovered) + base
             }
         }
         return base
+    }
+
+    fun buildShaarawyPostAdhanCandidates(): List<String> {
+        val discovered = listOfNotNull(
+            discoverArchiveAudioUrl("adhan.notifications", listOf("shaaraw", "doaa", "dua")),
+            discoverArchiveAudioUrl("doaa-baad-el-azan-shaarawy", listOf("shaaraw", "doaa", "azan")),
+            discoverArchiveAudioUrl("shaarawy-doaa-azan", emptyList())
+        )
+        return (discovered + listOf(
+            "https://archive.org/download/doaa-baad-el-azan-shaarawy/doaa-baad-el-azan-shaarawy.mp3",
+            "https://archive.org/download/shaarawy-doaa-azan/shaarawy_doaa_azan.mp3",
+            "https://ia801407.us.archive.org/20/items/doaa-baad-azan-shaarawy/doaa_shaarawy.mp3"
+        )).distinct()
+    }
+
+    fun buildIslamSobhiKursiCandidates(): List<String> {
+        val discovered = listOfNotNull(
+            discoverArchiveAudioUrl("islam-sobhi-ayat-al-kursi", listOf("kursi", "ayat", "islam")),
+            discoverArchiveAudioUrl("islam_sobhi_ayat_alkursi", listOf("kursi", "ayat"))
+        )
+        return (discovered + listOf(
+            "https://ia801503.us.archive.org/15/items/islam-sobhi-ayat-al-kursi/ayat_al_kursi_islam_sobhi.mp3",
+            "https://archive.org/download/islam-sobhi-ayat-al-kursi/ayat_al_kursi_islam_sobhi.mp3",
+            "https://everyayah.com/data/Abdul_Basit_Murattal_192kbps/002255.mp3",
+            "https://everyayah.com/data/Minshawy_Murattal_128kbps/002255.mp3"
+        )).distinct()
     }
 
     /**
@@ -158,11 +222,23 @@ object AdhanAudioCacheManager {
 
     fun downloadBlocking(context: Context, muezzin: AdhanMuezzin): File? {
         getCachedFileIfValid(context, muezzin.id)?.let { return it }
-
         val targetFile = getCachedFile(context, muezzin.id)
         val tempFile = File(getCacheDir(context), "${muezzin.id}.tmp")
+        return downloadCandidateListToFile(buildCandidateUrls(muezzin), targetFile, tempFile)
+    }
 
-        val candidates = buildCandidateUrls(muezzin)
+    fun downloadCustomBlocking(context: Context, key: String, candidates: List<String>): File? {
+        getCustomCachedFileIfValid(context, key)?.let { return it }
+        val targetFile = getCustomCachedFile(context, key)
+        val tempFile = File(getCacheDir(context), "custom_${key}.tmp")
+        return downloadCandidateListToFile(candidates, targetFile, tempFile)
+    }
+
+    private fun downloadCandidateListToFile(
+        candidates: List<String>,
+        targetFile: File,
+        tempFile: File
+    ): File? {
         for (rawUrl in candidates) {
             val resolved = resolveWorkingAudioUrl(rawUrl) ?: continue
             var connection: HttpURLConnection? = null
@@ -215,10 +291,10 @@ object AdhanAudioCacheManager {
         return null
     }
 
-    private fun discoverArchiveNasserUrl(): String? {
+    fun discoverArchiveAudioUrl(identifier: String, matchTokens: List<String> = emptyList()): String? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL("https://archive.org/metadata/adhan.notifications/files").openConnection() as HttpURLConnection).apply {
+            connection = (URL("https://archive.org/metadata/$identifier/files").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 3500
                 readTimeout = 3500
                 requestMethod = "GET"
@@ -233,11 +309,13 @@ object AdhanAudioCacheManager {
                 val item = result.optJSONObject(i) ?: continue
                 val name = item.optString("name")
                 val lower = name.lowercase()
-                if (lower.contains("nasser") || lower.contains("qatami")) {
-                    if (lower.endsWith(".mp3")) {
-                        return "https://archive.org/download/adhan.notifications/$name"
+                val tokenMatch = matchTokens.isEmpty() || matchTokens.any { token -> lower.contains(token) }
+                if (tokenMatch) {
+                    val encoded = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
+                    if (lower.endsWith(".mp3") || lower.endsWith(".m4a")) {
+                        return "https://archive.org/download/$identifier/$encoded"
                     } else if (lower.endsWith(".ogg") && oggCandidate == null) {
-                        oggCandidate = "https://archive.org/download/adhan.notifications/$name"
+                        oggCandidate = "https://archive.org/download/$identifier/$encoded"
                     }
                 }
             }

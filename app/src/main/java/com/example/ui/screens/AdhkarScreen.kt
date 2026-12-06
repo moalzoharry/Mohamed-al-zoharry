@@ -3,14 +3,23 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.net.Uri
 import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -33,6 +42,10 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.NotificationsNone
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Card
@@ -50,7 +63,11 @@ import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,20 +83,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.NotificationsNone
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.collectAsState
-import com.example.ui.components.PeriodicDhikrReminderSheet
-import com.example.ui.viewmodel.QuranViewModel
 import com.example.adhkar.AdhkarCategory
 import com.example.adhkar.AdhkarData
 import com.example.adhkar.DhikrItem
+import com.example.prayer.AdhanAudioCacheManager
+import com.example.ui.components.PeriodicDhikrReminderSheet
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.IslamicGreen
 import com.example.ui.theme.IslamicGreenDark
 import com.example.ui.theme.QuranGold
 import com.example.ui.theme.TajawalFontFamily
+import com.example.ui.viewmodel.QuranViewModel
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -267,6 +282,13 @@ fun AdhkarScreen(
                         trackColor = MaterialTheme.colorScheme.surface
                     )
                 }
+            }
+
+            // Inline Opening Invocation + Ayat Al-Kursi (Sheikh Islam Sobhi) for Morning & Evening Adhkar
+            if (currentCategory == AdhkarCategory.MORNING || currentCategory == AdhkarCategory.EVENING) {
+                MorningEveningKursiBanner(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+                )
             }
 
             // List of Dhikr items
@@ -502,4 +524,279 @@ private fun triggerHaptic(context: Context) {
             }
         }
     } catch (_: Exception) {}
+}
+
+@Composable
+private fun MorningEveningKursiBanner(
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val handler = remember { Handler(Looper.getMainLooper()) }
+    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    var ttsEngine by remember { mutableStateOf<TextToSpeech?>(null) }
+    var sessionId by remember { mutableIntStateOf(0) }
+
+    var isPlaying by remember { mutableStateOf(false) }
+    var isBuffering by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf("استمع للاستفتاح ثم آية الكرسي • الشيخ إسلام صبحي 🎙️") }
+
+    fun stopPlayback() {
+        sessionId++
+        isPlaying = false
+        isBuffering = false
+        handler.removeCallbacksAndMessages(null)
+        try { ttsEngine?.stop() } catch (_: Exception) {}
+        try { mediaPlayer?.stop() } catch (_: Exception) {}
+        try { mediaPlayer?.release() } catch (_: Exception) {}
+        mediaPlayer = null
+    }
+
+    fun tryCandidates(candidates: List<String>, index: Int, activeSession: Int) {
+        if (activeSession != sessionId) return
+        if (index >= candidates.size) {
+            isBuffering = false
+            isPlaying = false
+            statusText = "اضغط للاستماع (يتطلب إنترنت في المرة الأولى)"
+            Toast.makeText(context, "يرجى التأكد من اتصال الإنترنت لسماع التلاوة أول مرة", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Thread {
+            val resolved = try {
+                AdhanAudioCacheManager.resolveWorkingAudioUrl(candidates[index])
+            } catch (_: Exception) {
+                null
+            }
+            handler.post {
+                if (activeSession != sessionId) return@post
+                if (resolved == null) {
+                    tryCandidates(candidates, index + 1, activeSession)
+                    return@post
+                }
+                try {
+                    mediaPlayer?.release()
+                    val mp = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .build()
+                        )
+                        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
+                        setDataSource(context.applicationContext, Uri.parse(resolved), headers)
+                        setOnPreparedListener { p ->
+                            if (activeSession != sessionId) {
+                                try { p.release() } catch (_: Exception) {}
+                                return@setOnPreparedListener
+                            }
+                            isBuffering = false
+                            isPlaying = true
+                            statusText = "تلاوة آية الكرسي • الشيخ إسلام صبحي 🎙️"
+                            p.start()
+                        }
+                        setOnCompletionListener {
+                            isPlaying = false
+                            statusText = "تمت تلاوة آية الكرسي المباركة والحمد لله ✓"
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            tryCandidates(candidates, index + 1, activeSession)
+                            true
+                        }
+                    }
+                    mediaPlayer = mp
+                    mp.prepareAsync()
+                } catch (_: Exception) {
+                    tryCandidates(candidates, index + 1, activeSession)
+                }
+            }
+        }.start()
+    }
+
+    fun playKursiAudio(activeSession: Int) {
+        if (activeSession != sessionId) return
+        isBuffering = true
+        statusText = "جاري تشغيل آية الكرسي بصوت الشيخ إسلام صبحي..."
+        val cached = AdhanAudioCacheManager.getCustomCachedFileIfValid(
+            context,
+            AdhanAudioCacheManager.CUSTOM_KEY_ISLAM_KURSI
+        )
+        if (cached != null) {
+            try {
+                mediaPlayer?.release()
+                val mp = MediaPlayer().apply {
+                    setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .build()
+                    )
+                    setDataSource(context.applicationContext, Uri.fromFile(cached))
+                    setOnPreparedListener { p ->
+                        if (activeSession != sessionId) {
+                            try { p.release() } catch (_: Exception) {}
+                            return@setOnPreparedListener
+                        }
+                        isBuffering = false
+                        isPlaying = true
+                        statusText = "تلاوة آية الكرسي • الشيخ إسلام صبحي 🎙️"
+                        p.start()
+                    }
+                    setOnCompletionListener {
+                        isPlaying = false
+                        statusText = "تمت تلاوة آية الكرسي المباركة والحمد لله ✓"
+                    }
+                    setOnErrorListener { _, _, _ ->
+                        isBuffering = false
+                        isPlaying = false
+                        true
+                    }
+                }
+                mediaPlayer = mp
+                mp.prepareAsync()
+                return
+            } catch (_: Exception) {}
+        }
+
+        AdhanAudioCacheManager.prefetchCustomAsync(
+            context,
+            AdhanAudioCacheManager.CUSTOM_KEY_ISLAM_KURSI,
+            AdhanAudioCacheManager::buildIslamSobhiKursiCandidates
+        )
+        Thread {
+            val candidates = AdhanAudioCacheManager.buildIslamSobhiKursiCandidates()
+            handler.post {
+                if (activeSession == sessionId) {
+                    tryCandidates(candidates, 0, activeSession)
+                }
+            }
+        }.start()
+    }
+
+    fun startOpeningThenKursi() {
+        stopPlayback()
+        val activeSession = sessionId
+        isBuffering = true
+        statusText = "الاستفتاح: بسم الله والحمد لله والصلاة والسلام على رسول الله..."
+
+        var movedNext = false
+        val proceedOnce = {
+            if (!movedNext && activeSession == sessionId) {
+                movedNext = true
+                playKursiAudio(activeSession)
+            }
+        }
+        handler.postDelayed({ proceedOnce() }, 5000L)
+
+        try { ttsEngine?.shutdown() } catch (_: Exception) {}
+        var ref: TextToSpeech? = null
+        ref = TextToSpeech(context.applicationContext) { status ->
+            handler.post {
+                if (activeSession != sessionId) {
+                    try { ref?.shutdown() } catch (_: Exception) {}
+                    return@post
+                }
+                if (status != TextToSpeech.SUCCESS) {
+                    proceedOnce()
+                    return@post
+                }
+                val engine = ref ?: return@post
+                try {
+                    engine.language = Locale("ar")
+                    engine.setSpeechRate(0.88f)
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) = Unit
+                        override fun onDone(utteranceId: String?) {
+                            handler.post { proceedOnce() }
+                        }
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            handler.post { proceedOnce() }
+                        }
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            handler.post { proceedOnce() }
+                        }
+                    })
+                    val spoken = "بِسْمِ اللَّهِ، وَالْحَمْدُ لِلَّهِ، وَالصَّلَاةُ وَالسَّلَامُ عَلَى رَسُولِ اللَّهِ"
+                    if (engine.speak(spoken, TextToSpeech.QUEUE_FLUSH, Bundle(), "adhkar_open_$activeSession") == TextToSpeech.ERROR) {
+                        proceedOnce()
+                    }
+                } catch (_: Exception) {
+                    proceedOnce()
+                }
+            }
+        }
+        ttsEngine = ref
+    }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            stopPlayback()
+            try { ttsEngine?.shutdown() } catch (_: Exception) {}
+            ttsEngine = null
+        }
+    }
+
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = IslamicGreen.copy(alpha = 0.09f)),
+        border = BorderStroke(1.dp, QuranGold.copy(alpha = 0.45f))
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Text(
+                        text = "«بِسْمِ اللَّهِ، وَالْحَمْدُ لِلَّهِ، وَالصَّلَاةُ وَالسَّلَامُ عَلَى رَسُولِ اللَّهِ ﷺ»",
+                        fontFamily = AmiriFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        lineHeight = 22.sp,
+                        color = IslamicGreen
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = statusText,
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 11.sp,
+                        color = QuranGold
+                    )
+                }
+
+                IconButton(
+                    onClick = {
+                        if (isPlaying || isBuffering) {
+                            stopPlayback()
+                            statusText = "استمع للاستفتاح ثم آية الكرسي • الشيخ إسلام صبحي 🎙️"
+                        } else {
+                            startOpeningThenKursi()
+                        }
+                    },
+                    modifier = Modifier
+                        .minimumInteractiveComponentSize()
+                        .clip(CircleShape)
+                        .background(IslamicGreen)
+                        .testTag("adhkar_kursi_play_button")
+                ) {
+                    Icon(
+                        imageVector = if (isPlaying || isBuffering) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying || isBuffering) "إيقاف آية الكرسي" else "تشغيل الاستفتاح وآية الكرسي",
+                        tint = Color.White
+                    )
+                }
+            }
+            if (isBuffering) {
+                Spacer(modifier = Modifier.height(6.dp))
+                LinearProgressIndicator(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp)),
+                    color = QuranGold
+                )
+            }
+        }
+    }
 }

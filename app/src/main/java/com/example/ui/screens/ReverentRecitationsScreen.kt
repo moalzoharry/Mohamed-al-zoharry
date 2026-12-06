@@ -5,6 +5,9 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -74,6 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.ReverentRecitation
 import com.example.data.model.ReverentRecitationsData
+import com.example.prayer.AdhanAudioCacheManager
 import com.example.ui.components.ContentProtectionBadge
 import com.example.ui.components.ContentProtectionWarningDialog
 import com.example.ui.theme.AmiriFontFamily
@@ -105,6 +109,8 @@ fun ReverentRecitationsScreen(
     var currentPositionMs by remember { mutableIntStateOf(0) }
     var durationMs by remember { mutableIntStateOf(1) }
     var showProtectionDialog by remember { mutableStateOf(false) }
+    var playbackSessionId by remember { mutableIntStateOf(0) }
+    val handler = remember { Handler(Looper.getMainLooper()) }
 
     // Notification toggle for reverent recitations
     val prefs = remember { context.getSharedPreferences("reverent_recitations_prefs", Context.MODE_PRIVATE) }
@@ -114,56 +120,162 @@ fun ReverentRecitationsScreen(
 
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
+    fun tryCandidates(candidates: List<String>, index: Int, activeSession: Int) {
+        if (activeSession != playbackSessionId) return
+        if (index >= candidates.size) {
+            isBuffering = false
+            isPlaying = false
+            Toast.makeText(context, "تعذر تشغيل التلاوة حالياً، تأكد من اتصال الإنترنت", Toast.LENGTH_SHORT).show()
+            return
+        }
+        Thread {
+            val resolved = try {
+                AdhanAudioCacheManager.resolveWorkingAudioUrl(candidates[index])
+            } catch (_: Exception) {
+                null
+            }
+            handler.post {
+                if (activeSession != playbackSessionId) return@post
+                if (resolved == null) {
+                    tryCandidates(candidates, index + 1, activeSession)
+                    return@post
+                }
+                try {
+                    mediaPlayer?.release()
+                    val mp = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .build()
+                        )
+                        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
+                        setDataSource(context.applicationContext, Uri.parse(resolved), headers)
+                        setOnPreparedListener { prepared ->
+                            if (activeSession != playbackSessionId) {
+                                try { prepared.release() } catch (_: Exception) {}
+                                return@setOnPreparedListener
+                            }
+                            isBuffering = false
+                            durationMs = prepared.duration.coerceAtLeast(1)
+                            prepared.start()
+                            isPlaying = true
+                        }
+                        setOnCompletionListener {
+                            isPlaying = false
+                            progress = 1f
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            tryCandidates(candidates, index + 1, activeSession)
+                            true
+                        }
+                    }
+                    mediaPlayer = mp
+                    mp.prepareAsync()
+                } catch (_: Exception) {
+                    tryCandidates(candidates, index + 1, activeSession)
+                }
+            }
+        }.start()
+    }
+
     fun playRecitation(recitation: ReverentRecitation) {
+        if (currentPlayingId == recitation.id && mediaPlayer != null && !isBuffering) {
+            mediaPlayer?.let { mp ->
+                if (mp.isPlaying) {
+                    mp.pause()
+                    isPlaying = false
+                } else {
+                    mp.start()
+                    isPlaying = true
+                }
+                return
+            }
+        }
+
+        // Track 1 (Islam Sobhi Ayat Al-Kursi) supports offline cache!
+        if (recitation.id == 1) {
+            val cached = AdhanAudioCacheManager.getCustomCachedFileIfValid(
+                context,
+                AdhanAudioCacheManager.CUSTOM_KEY_ISLAM_KURSI
+            )
+            if (cached != null) {
+                playbackSessionId++
+                val activeSession = playbackSessionId
+                try {
+                    mediaPlayer?.release()
+                    isBuffering = true
+                    currentPlayingId = recitation.id
+                    isPlaying = false
+                    val mp = MediaPlayer().apply {
+                        setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .setUsage(AudioAttributes.USAGE_MEDIA)
+                                .build()
+                        )
+                        setDataSource(context.applicationContext, Uri.fromFile(cached))
+                        setOnPreparedListener { prepared ->
+                            if (activeSession != playbackSessionId) {
+                                try { prepared.release() } catch (_: Exception) {}
+                                return@setOnPreparedListener
+                            }
+                            isBuffering = false
+                            durationMs = prepared.duration.coerceAtLeast(1)
+                            prepared.start()
+                            isPlaying = true
+                        }
+                        setOnCompletionListener {
+                            isPlaying = false
+                            progress = 1f
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            isBuffering = false
+                            isPlaying = false
+                            true
+                        }
+                    }
+                    mediaPlayer = mp
+                    mp.prepareAsync()
+                    return
+                } catch (_: Exception) {}
+            }
+        }
+
+        isOnline = checkIsOnline()
         if (!isOnline) {
             Toast.makeText(context, "يرجى الاتصال بالإنترنت للاستماع للتلاوات النادرة", Toast.LENGTH_LONG).show()
             return
         }
 
-        try {
-            mediaPlayer?.release()
-            isBuffering = true
-            currentPlayingId = recitation.id
-            isPlaying = false
+        playbackSessionId++
+        val activeSession = playbackSessionId
+        try { mediaPlayer?.release() } catch (_: Exception) {}
+        mediaPlayer = null
+        isBuffering = true
+        currentPlayingId = recitation.id
+        isPlaying = false
 
-            val mp = MediaPlayer().apply {
-                setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .build()
-                )
-                setDataSource(recitation.audioUrl)
-                setOnPreparedListener { prepared ->
-                    isBuffering = false
-                    durationMs = prepared.duration.coerceAtLeast(1)
-                    prepared.start()
-                    isPlaying = true
-                }
-                setOnCompletionListener {
-                    isPlaying = false
-                    progress = 1f
-                }
-                setOnErrorListener { _, _, _ ->
-                    isBuffering = false
-                    isPlaying = false
-                    Toast.makeText(context, "تعذر تشغيل التلاوة، جاري المحاولة مرة أخرى", Toast.LENGTH_SHORT).show()
-                    true
+        Thread {
+            val candidates = if (recitation.id == 1) {
+                (listOf(recitation.audioUrl) + AdhanAudioCacheManager.buildIslamSobhiKursiCandidates()).distinct()
+            } else {
+                listOf(recitation.audioUrl)
+            }
+            handler.post {
+                if (activeSession == playbackSessionId) {
+                    tryCandidates(candidates, 0, activeSession)
                 }
             }
-            mediaPlayer = mp
-            mp.prepareAsync()
-        } catch (e: Exception) {
-            isBuffering = false
-            isPlaying = false
-            Toast.makeText(context, "خطأ في الاتصال بالبث الصوتي", Toast.LENGTH_SHORT).show()
-        }
+        }.start()
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            mediaPlayer?.stop()
-            mediaPlayer?.release()
+            playbackSessionId++
+            handler.removeCallbacksAndMessages(null)
+            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            try { mediaPlayer?.release() } catch (_: Exception) {}
             mediaPlayer = null
         }
     }
