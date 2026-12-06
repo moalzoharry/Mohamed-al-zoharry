@@ -19,6 +19,7 @@ object LockScreenTasbihManager {
     const val ACTION_INCREMENT = "com.example.quran.ACTION_LOCKSCREEN_TASBIH_INC"
     const val ACTION_RESET = "com.example.quran.ACTION_LOCKSCREEN_TASBIH_RESET"
     const val ACTION_CLOSE = "com.example.quran.ACTION_LOCKSCREEN_TASBIH_CLOSE"
+    const val ACTION_RESTORE = "com.example.quran.ACTION_LOCKSCREEN_TASBIH_RESTORE"
     const val ACTION_OPEN_TASBIH = "com.example.quran.ACTION_OPEN_TASBIH"
 
     private fun createChannel(context: Context) {
@@ -38,7 +39,8 @@ object LockScreenTasbihManager {
     }
 
     fun update(context: Context) {
-        TasbihSharedController.ensureInitialized(context)
+        val sm = TasbihSharedController.ensureInitialized(context)
+        if (!sm.isLockScreenTasbihEnabled.value) return
         createChannel(context)
 
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
@@ -93,12 +95,23 @@ object LockScreenTasbihManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val restoreIntent = Intent(context, TasbihLockScreenReceiver::class.java).apply {
+            action = ACTION_RESTORE
+        }
+        val restorePending = PendingIntent.getBroadcast(
+            context,
+            204,
+            restoreIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_furqan_mosque)
             .setColor(0xFF0B6B46.toInt())
             .setContentTitle(title)
             .setContentText(subtitle)
             .setContentIntent(openPending)
+            .setDeleteIntent(restorePending)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)
@@ -131,6 +144,15 @@ class TasbihLockScreenReceiver : BroadcastReceiver() {
             }
             LockScreenTasbihManager.ACTION_CLOSE -> {
                 TasbihSharedController.setLockScreenEnabled(context, false)
+            }
+            LockScreenTasbihManager.ACTION_RESTORE -> {
+                val prefs = context.getSharedPreferences("tasbih_voice_prefs", Context.MODE_PRIVATE)
+                val now = System.currentTimeMillis()
+                val last = prefs.getLong("last_tasbih_restore_ms", 0L)
+                if (now - last >= 2_000L && prefs.getBoolean("lock_screen_tasbih_enabled", false)) {
+                    prefs.edit().putLong("last_tasbih_restore_ms", now).apply()
+                    LockScreenTasbihManager.update(context)
+                }
             }
         }
     }

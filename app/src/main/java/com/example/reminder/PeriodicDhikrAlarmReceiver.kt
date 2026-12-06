@@ -32,7 +32,9 @@ class PeriodicDhikrAlarmReceiver : BroadcastReceiver() {
                     Log.d("PeriodicDhikrAlarmReceiver", "Restoring periodic dhikr alarm after reboot...")
                     PeriodicDhikrScheduler.schedule(context, reminder)
                 }
+                com.example.prayer.LockScreenPrayerManager.ensureVisibleStandalone(context, force = true)
             }
         }
+        com.example.prayer.LockScreenPrayerManager.ensureVisibleStandalone(context)
     }
 }

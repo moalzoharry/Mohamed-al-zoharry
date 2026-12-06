@@ -40,14 +40,18 @@ class DailyWirdAlarmReceiver : BroadcastReceiver() {
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             "android.intent.action.QUICKBOOT_POWERON" -> {
-                // Device rebooted: restore alarm schedule if enabled
+                // Device rebooted: restore alarm schedule and persistent bars immediately
                 if (reminder.isEnabled) {
                     Log.d("DailyWirdAlarmReceiver", "Restoring daily wird alarm after reboot...")
                     DailyWirdScheduler.schedule(context, reminder)
                 }
                 NotificationPolicyManager.schedulePersistentSurahReminders(context)
                 com.example.prayer.PrayerAlarmScheduler.rescheduleAll(context)
+                com.example.prayer.LockScreenPrayerManager.ensureVisibleStandalone(context, force = true)
+                com.example.tasbih.LockScreenTasbihManager.update(context)
             }
         }
+        // Self-healing check whenever any wird/surah alarm fires
+        com.example.prayer.LockScreenPrayerManager.ensureVisibleStandalone(context)
     }
 }

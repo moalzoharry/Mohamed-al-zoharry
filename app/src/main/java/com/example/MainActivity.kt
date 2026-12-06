@@ -230,6 +230,9 @@ class MainActivity : ComponentActivity() {
         com.example.reminder.IslamicOccasionsScheduler.scheduleAll(this)
         // Schedule persistent daily Surah Al-Waqiah & Thursday-after-Isha Surah Al-Kahf alerts
         com.example.reminder.NotificationPolicyManager.schedulePersistentSurahReminders(this)
+        // Ensure persistent prayer & tasbih bars and self-healing keep-alive watchdog are active
+        com.example.prayer.LockScreenPrayerManager.ensureVisibleStandalone(this)
+        com.example.tasbih.LockScreenTasbihManager.update(this)
 
         setContent {
             val settings by viewModel.settings.collectAsState()

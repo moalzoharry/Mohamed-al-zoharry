@@ -31,6 +31,9 @@ object LockScreenPrayerManager {
 
     private const val PREFS_NAME = "prayer_bar_prefs"
     private const val KEY_ENABLED = "lock_screen_prayer_bar_enabled"
+    private const val KEY_LAST_SURAH_NUM = "last_read_surah_num"
+    private const val KEY_LAST_AYAH_NUM = "last_read_ayah_num"
+    private const val KEY_LAST_SURAH_NAME = "last_read_surah_name"
 
     @Volatile
     private var channelCreated = false
@@ -52,11 +55,49 @@ object LockScreenPrayerManager {
         lastNotificationSignature = ""
         if (!enabled) {
             cancel(context)
+            PrayerBarBootAndKeepAliveReceiver.cancelKeepAlive(context)
+        } else {
+            ensureVisibleStandalone(context, force = true)
+            PrayerBarBootAndKeepAliveReceiver.scheduleKeepAlive(context)
         }
     }
 
     fun resetSignature() {
         lastNotificationSignature = ""
+    }
+
+    fun isActuallyDisplayed(context: Context): Boolean {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return try {
+            manager.activeNotifications.any { it.id == NOTIFICATION_ID }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun ensureVisibleStandalone(context: Context, force: Boolean = false) {
+        if (!isEnabled(context)) return
+        val currentlyVisible = isActuallyDisplayed(context)
+        if (!force && currentlyVisible && lastNotificationSignature.isNotEmpty()) {
+            PrayerBarBootAndKeepAliveReceiver.scheduleKeepAlive(context)
+            return
+        }
+        try {
+            val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val savedSurah = prefs.getInt(KEY_LAST_SURAH_NUM, 1).coerceIn(1, 114)
+            val savedAyah = prefs.getInt(KEY_LAST_AYAH_NUM, 1).coerceAtLeast(1)
+            val savedName = prefs.getString(KEY_LAST_SURAH_NAME, "الفاتحة") ?: "الفاتحة"
+            val freshSchedule = PrayerTimesRepository.buildScheduleStandalone(context)
+            update(
+                context = context,
+                schedule = freshSchedule,
+                lastReadSurah = savedSurah,
+                lastReadAyah = savedAyah,
+                lastReadSurahName = savedName,
+                forceUpdate = force || !currentlyVisible
+            )
+            PrayerBarBootAndKeepAliveReceiver.scheduleKeepAlive(context)
+        } catch (_: Exception) {}
     }
 
     private fun createNotificationChannel(context: Context) {
@@ -90,6 +131,14 @@ object LockScreenPrayerManager {
     ) {
         if (!isEnabled(context)) return
 
+        // Persist last-read location so background & reboot restores display accurate Wird info
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_LAST_SURAH_NUM, lastReadSurah)
+            .putInt(KEY_LAST_AYAH_NUM, lastReadAyah)
+            .putString(KEY_LAST_SURAH_NAME, lastReadSurahName)
+            .apply()
+
         val next = schedule.nextPrayer
         val nextTitle = next?.type?.titleArabic ?: "الصلاة القادمة"
         val nextTime = next?.let {
@@ -98,7 +147,8 @@ object LockScreenPrayerManager {
         val nextTimestamp = next?.timestampMillis ?: 0L
 
         val signature = "$nextTitle|$nextTime|$nextTimestamp|${schedule.cityName}|$lastReadSurah:$lastReadAyah"
-        if (!forceUpdate && signature == lastNotificationSignature) return
+        val currentlyDisplayed = isActuallyDisplayed(context)
+        if (!forceUpdate && currentlyDisplayed && signature == lastNotificationSignature) return
         lastNotificationSignature = signature
 
         createNotificationChannel(context)
@@ -163,6 +213,17 @@ object LockScreenPrayerManager {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        // If user accidentally swipes away the ongoing bar on Android 14+, restore it automatically
+        val restoreIntent = Intent(context, PrayerBarBootAndKeepAliveReceiver::class.java).apply {
+            action = PrayerBarBootAndKeepAliveReceiver.ACTION_RESTORE_PRAYER_BAR
+        }
+        val restorePendingIntent = PendingIntent.getBroadcast(
+            context,
+            88011,
+            restoreIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val bigText = StringBuilder()
             .append("📍 ${schedule.cityName} • ${schedule.dateHijriFormatted}\n")
             .append(prayersLine).append("\n")
@@ -176,6 +237,7 @@ object LockScreenPrayerManager {
             .setContentText(shortSummary)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setContentIntent(openAppPendingIntent)
+            .setDeleteIntent(restorePendingIntent)
             .setOngoing(true)
             .setSilent(true)
             .setOnlyAlertOnce(true)

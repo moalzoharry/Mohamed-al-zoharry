@@ -29,14 +29,20 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             if (shouldShowImsakToday(settings.imsakMode)) {
                 showImsakNotificationNow(context, cityName, preMinutes, isTest = false)
             }
+            LockScreenPrayerManager.ensureVisibleStandalone(context)
             PrayerAlarmScheduler.rescheduleAll(context)
             return
         }
 
-        if (alertMode == AdhanAlertMode.MUTED) return
+        if (alertMode == AdhanAlertMode.MUTED) {
+            LockScreenPrayerManager.ensureVisibleStandalone(context, force = true)
+            PrayerAlarmScheduler.rescheduleAll(context)
+            return
+        }
 
         if (isPreAdhan) {
             showPreAdhanNotification(context, prayerId, prayerName, cityName, preMinutes)
+            LockScreenPrayerManager.ensureVisibleStandalone(context)
             PrayerAlarmScheduler.rescheduleAll(context)
             return
         }
@@ -76,10 +82,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         }
 
         // Refresh lock screen & notification bar immediately to show the upcoming prayer countdown
-        try {
-            val freshSchedule = PrayerTimesRepository.buildScheduleStandalone(context)
-            LockScreenPrayerManager.update(context, freshSchedule, forceUpdate = true)
-        } catch (_: Exception) {}
+        LockScreenPrayerManager.ensureVisibleStandalone(context, force = true)
 
         // Reschedule alarms for upcoming prayers
         PrayerAlarmScheduler.rescheduleAll(context)

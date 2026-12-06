@@ -50,6 +50,7 @@ class PrayerTimesRepository(private val context: Context) {
         // Schedule alarms & prefetch default Muezzin offline cache on launch
         scope.launch {
             PrayerAlarmScheduler.rescheduleAll(context)
+            PrayerBarBootAndKeepAliveReceiver.scheduleKeepAlive(context)
             AdhanAudioCacheManager.prefetchDefaultsIfNeeded(context)
         }
     }

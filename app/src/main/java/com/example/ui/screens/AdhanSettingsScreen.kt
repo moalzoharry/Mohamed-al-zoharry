@@ -77,6 +77,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -96,6 +97,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.prayer.AdhanAlertMode
 import com.example.prayer.AdhanAudioCacheManager
 import com.example.prayer.AdhanSettingsStore
@@ -180,13 +184,36 @@ fun AdhanSettingsScreen(
         }
     }
 
-    val isBatteryUnrestricted = remember {
-        try {
-            val pm = context.getSystemService(PowerManager::class.java)
-            pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
-        } catch (_: Exception) {
-            true
+    var isBatteryUnrestricted by remember {
+        mutableStateOf(
+            try {
+                val pm = context.getSystemService(PowerManager::class.java)
+                pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+            } catch (_: Exception) {
+                true
+            }
+        )
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+                } else {
+                    NotificationManagerCompat.from(context).areNotificationsEnabled()
+                }
+                isBatteryUnrestricted = try {
+                    val pm = context.getSystemService(PowerManager::class.java)
+                    pm?.isIgnoringBatteryOptimizations(context.packageName) ?: true
+                } catch (_: Exception) {
+                    true
+                }
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     val headerEmerald = Color(0xFF0A5C3C)
@@ -331,7 +358,7 @@ fun AdhanSettingsScreen(
                                     text = if (!notificationsGranted) {
                                         "لن يظهر شريط الفرقان بلس في منطقة التنبيهات أو عند قفل الشاشة دون منح إذن الإشعارات."
                                     } else {
-                                        "على بعض هواتف أندرويد وسامسونج قد يقيّد موفر البطارية ظهور الأذان الدائم؛ يمكنك استثناء التطبيق أو مراجعة إعدادات الإشعارات."
+                                        "لضمان استمرار شريط الصلاة في منطقة التذكير تلقائياً بعد إعادة تشغيل الهاتف وعدم إيقافه في الخلفية، اختر «غير مقيد» من إعدادات البطارية للتطبيق."
                                     },
                                     fontFamily = TajawalFontFamily,
                                     fontSize = 12.sp,
@@ -339,7 +366,10 @@ fun AdhanSettingsScreen(
                                     color = if (!notificationsGranted) Color(0xFF92400E) else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Spacer(modifier = Modifier.height(10.dp))
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
                                     if (!notificationsGranted) {
                                         Button(
                                             onClick = {
@@ -358,6 +388,32 @@ fun AdhanSettingsScreen(
                                         ) {
                                             Text(
                                                 text = "تفعيل الإشعارات الآن",
+                                                fontFamily = TajawalFontFamily,
+                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 12.sp
+                                            )
+                                        }
+                                    } else if (!isBatteryUnrestricted) {
+                                        Button(
+                                            onClick = {
+                                                val batteryIntent = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                                try {
+                                                    context.startActivity(batteryIntent)
+                                                } catch (_: Exception) {
+                                                    val detailsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                                                        data = Uri.fromParts("package", context.packageName, null)
+                                                    }
+                                                    try {
+                                                        context.startActivity(detailsIntent)
+                                                    } catch (_: Exception) {}
+                                                }
+                                            },
+                                            colors = ButtonDefaults.buttonColors(containerColor = IslamicGreen),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.testTag("battery_unrestricted_button")
+                                        ) {
+                                            Text(
+                                                text = "إعدادات البطارية (غير مقيد)",
                                                 fontFamily = TajawalFontFamily,
                                                 fontWeight = FontWeight.Bold,
                                                 fontSize = 12.sp
