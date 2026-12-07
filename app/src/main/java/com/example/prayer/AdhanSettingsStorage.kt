@@ -128,6 +128,7 @@ data class AdhanAdvancedSettings(
     val flipToSilence: Boolean = false,
     val stopWithVolumeKeys: Boolean = false,
     val floatingAdhanEnabled: Boolean = true,
+    val doNotInterruptActiveApps: Boolean = true,
     val wakeLockScreenOnAdhan: Boolean = true,
     val fajrDedicatedAdhan: Boolean = true,
     val autoPostAdhanDuaa: Boolean = true,
@@ -203,6 +204,7 @@ object AdhanSettingsStore {
             flipToSilence = prefs.getBoolean("adhan_flip_to_silence", false),
             stopWithVolumeKeys = prefs.getBoolean("adhan_stop_volume_keys_v2", false),
             floatingAdhanEnabled = prefs.getBoolean("adhan_floating_enabled", true),
+            doNotInterruptActiveApps = prefs.getBoolean("adhan_no_interrupt_active_apps", true),
             wakeLockScreenOnAdhan = prefs.getBoolean("adhan_wake_lock_screen", true),
             fajrDedicatedAdhan = prefs.getBoolean("adhan_fajr_dedicated", true),
             autoPostAdhanDuaa = prefs.getBoolean("adhan_auto_post_duaa", true),
@@ -228,6 +230,7 @@ object AdhanSettingsStore {
             .putBoolean("adhan_flip_to_silence", settings.flipToSilence)
             .putBoolean("adhan_stop_volume_keys_v2", settings.stopWithVolumeKeys)
             .putBoolean("adhan_floating_enabled", settings.floatingAdhanEnabled)
+            .putBoolean("adhan_no_interrupt_active_apps", settings.doNotInterruptActiveApps)
             .putBoolean("adhan_wake_lock_screen", settings.wakeLockScreenOnAdhan)
             .putBoolean("adhan_fajr_dedicated", settings.fajrDedicatedAdhan)
             .putBoolean("adhan_auto_post_duaa", settings.autoPostAdhanDuaa)

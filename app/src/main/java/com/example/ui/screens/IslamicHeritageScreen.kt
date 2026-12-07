@@ -96,6 +96,7 @@ import com.example.museum.IslamicHeritageRepository
 import com.example.museum.IslamicMonument
 import com.example.museum.IslamicRelic
 import com.example.museum.IslamicWallpaperItem
+import com.example.museum.ProphetStory
 import com.example.museum.SahabaHero
 import com.example.ui.theme.AmiriFontFamily
 import com.example.ui.theme.IslamicGreen
@@ -116,6 +117,7 @@ fun IslamicHeritageScreen(
     val tabs = listOf(
         "🏛️ المتحف والآثار النبوية",
         "🕌 المعالم والمقدسات",
+        "📜 قصص الأنبياء والقرآن",
         "⚔️ أبطال الصحابة وفرسان الإسلام",
         "🎨 محراب الخلفيات والتخصيص"
     )
@@ -300,10 +302,13 @@ fun IslamicHeritageScreen(
                     monuments = IslamicHeritageRepository.monuments,
                     onMonumentClick = { selectedMonumentForDetail = it }
                 )
-                2 -> SahabaHeroesTab(
+                2 -> ProphetStoriesTab(
+                    stories = IslamicHeritageRepository.prophetStories
+                )
+                3 -> SahabaHeroesTab(
                     heroes = IslamicHeritageRepository.heroes
                 )
-                3 -> IslamicWallpapersTab(
+                4 -> IslamicWallpapersTab(
                     wallpapers = IslamicHeritageRepository.wallpapers,
                     activeWallpaperId = activePresetWallpaperId,
                     customWallpaperUri = customWallpaperUriString,
@@ -649,6 +654,236 @@ private fun MonumentCard(
                     testTagPrefix = "monument_share_${monument.id}"
                 )
             }
+        }
+    }
+}
+
+// -------------------------------------------------------------
+// TAB 2.5: PROPHET & QURANIC STORIES
+// -------------------------------------------------------------
+@Composable
+private fun ProphetStoriesTab(
+    stories: List<ProphetStory>
+) {
+    var selectedCategory by remember { mutableStateOf("الكل") }
+    val categories = listOf("الكل", "أولو العزم", "أنبياء الابتلاء والفرج", "قصص القرآن")
+
+    val filtered = remember(selectedCategory, stories) {
+        if (selectedCategory == "الكل") stories else stories.filter { it.category == selectedCategory }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        LazyRow(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            items(categories) { cat ->
+                FilterChip(
+                    selected = selectedCategory == cat,
+                    onClick = { selectedCategory = cat },
+                    label = { Text(cat, fontFamily = TajawalFontFamily, fontSize = 11.sp) },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = QuranGold,
+                        selectedLabelColor = Color.Black
+                    )
+                )
+            }
+        }
+
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            item {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = IslamicGreen.copy(alpha = 0.1f),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, IslamicGreen.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(text = "📜", fontSize = 24.sp)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "أحسن القصص — قصص الأنبياء والقرآن الكريم",
+                                fontFamily = AmiriFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                color = IslamicGreen
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text(
+                            text = "﴿لَقَدْ كَانَ فِي قَصَصِهِمْ عِبْرَةٌ لِّأُولِي الْأَلْبَابِ﴾ — تأمّل سير أنبياء الله وأحداث القرآن الموثقة بالدروس والعبر.",
+                            fontFamily = TajawalFontFamily,
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            items(filtered, key = { it.id }) { story ->
+                ProphetStoryCard(story = story)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProphetStoryCard(story: ProphetStory) {
+    var expanded by remember { mutableStateOf(false) }
+
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = CardDefaults.outlinedCardBorder(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded }
+            .testTag("prophet_story_card_${story.id}")
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = QuranGold.copy(alpha = 0.16f),
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(text = story.iconEmoji, fontSize = 22.sp)
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(12.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = story.prophetName,
+                        fontFamily = AmiriFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = story.titleArabic,
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = QuranGold
+                    )
+                    Text(
+                        text = story.quranReferences,
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 10.sp,
+                        color = IslamicGreen
+                    )
+                }
+
+                IconButton(onClick = { expanded = !expanded }) {
+                    Icon(
+                        imageVector = if (expanded) Icons.Default.Close else Icons.Default.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = QuranGold.copy(alpha = 0.12f),
+                border = androidx.compose.foundation.BorderStroke(0.5.dp, QuranGold.copy(alpha = 0.3f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = story.featuredAyah,
+                    fontFamily = AmiriFontFamily,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.primary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.padding(10.dp)
+                )
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = story.storySummary,
+                fontFamily = TajawalFontFamily,
+                fontSize = 12.sp,
+                lineHeight = 20.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = if (expanded) Int.MAX_VALUE else 3,
+                overflow = TextOverflow.Ellipsis
+            )
+
+            AnimatedVisibility(visible = expanded) {
+                Column(modifier = Modifier.padding(top = 10.dp)) {
+                    Text(
+                        text = "✨ المعجزات والابتلاءات:",
+                        fontFamily = TajawalFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = IslamicGreen
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = story.miraclesAndTrials,
+                        fontFamily = TajawalFontFamily,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(
+                        text = "💡 الدروس والعبر المستفادة:",
+                        fontFamily = TajawalFontFamily,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 11.sp,
+                        color = QuranGold
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    story.keyLessons.forEach { lesson ->
+                        Row(verticalAlignment = Alignment.Top) {
+                            Text(text = "• ", color = QuranGold, fontWeight = FontWeight.Bold)
+                            Text(
+                                text = lesson,
+                                fontFamily = TajawalFontFamily,
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            val context = LocalContext.current
+            val storyShareText = buildString {
+                append("📜 ${story.iconEmoji} ${story.prophetName} — ${story.titleArabic}\n")
+                append("📖 ${story.quranReferences}\n\n")
+                append("${story.featuredAyah}\n\n")
+                append("${story.storySummary}\n\n")
+                append("✨ المعجزات: ${story.miraclesAndTrials}\n")
+            }
+            com.example.ui.components.RoyalShareActionRow(
+                context = context,
+                shareContent = storyShareText,
+                title = "قصة ${story.prophetName}",
+                testTagPrefix = "story_share_${story.id}"
+            )
         }
     }
 }

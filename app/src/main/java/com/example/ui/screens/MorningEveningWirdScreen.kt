@@ -146,58 +146,62 @@ fun MorningEveningWirdScreen(
             Toast.makeText(context, "يرجى التأكد من اتصال الإنترنت لسماع التلاوة أول مرة", Toast.LENGTH_SHORT).show()
             return
         }
-        Thread {
-            val resolved = try {
-                AdhanAudioCacheManager.resolveWorkingAudioUrl(candidates[index])
-            } catch (_: Exception) {
-                null
+        val url = candidates[index]
+        var timeoutFired = false
+        try {
+            try { mediaPlayer?.release() } catch (_: Exception) {}
+            mediaPlayer = null
+
+            val timeoutRunnable = Runnable {
+                if (activeSession != sessionId || timeoutFired) return@Runnable
+                timeoutFired = true
+                try { mediaPlayer?.release() } catch (_: Exception) {}
+                mediaPlayer = null
+                tryPlayKursiCandidates(candidates, index + 1, activeSession)
             }
-            handler.post {
-                if (activeSession != sessionId) return@post
-                if (resolved == null) {
-                    tryPlayKursiCandidates(candidates, index + 1, activeSession)
-                    return@post
-                }
-                try {
-                    mediaPlayer?.release()
-                    val mp = MediaPlayer().apply {
-                        setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .build()
-                        )
-                        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
-                        setDataSource(context.applicationContext, Uri.parse(resolved), headers)
-                        setOnPreparedListener { preparedMp ->
-                            if (activeSession != sessionId) {
-                                try { preparedMp.release() } catch (_: Exception) {}
-                                return@setOnPreparedListener
-                            }
-                            isBuffering = false
-                            durationMs = preparedMp.duration.coerceAtLeast(1000)
-                            preparedMp.start()
-                            isPlaying = true
-                            currentPhase = "تلاوة آية الكرسي خاشعة • الشيخ إسلام صبحي 🎙️"
-                        }
-                        setOnCompletionListener {
-                            isPlaying = false
-                            audioProgress = 1f
-                            currentPositionMs = durationMs
-                            currentPhase = "اكتملت التلاوة المباركة والحمد لله"
-                        }
-                        setOnErrorListener { _, _, _ ->
-                            tryPlayKursiCandidates(candidates, index + 1, activeSession)
-                            true
-                        }
+            handler.postDelayed(timeoutRunnable, 5000L)
+
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
+                setDataSource(context.applicationContext, Uri.parse(url), headers)
+                setOnPreparedListener { preparedMp ->
+                    handler.removeCallbacks(timeoutRunnable)
+                    if (activeSession != sessionId || timeoutFired) {
+                        try { preparedMp.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
                     }
-                    mediaPlayer = mp
-                    mp.prepareAsync()
-                } catch (_: Exception) {
-                    tryPlayKursiCandidates(candidates, index + 1, activeSession)
+                    isBuffering = false
+                    durationMs = preparedMp.duration.coerceAtLeast(1000)
+                    preparedMp.start()
+                    isPlaying = true
+                    currentPhase = "تلاوة آية الكرسي خاشعة • الشيخ إسلام صبحي 🎙️"
+                }
+                setOnCompletionListener {
+                    isPlaying = false
+                    audioProgress = 1f
+                    currentPositionMs = durationMs
+                    currentPhase = "اكتملت التلاوة المباركة والحمد لله"
+                }
+                setOnErrorListener { _, _, _ ->
+                    handler.removeCallbacks(timeoutRunnable)
+                    if (!timeoutFired && activeSession == sessionId) {
+                        timeoutFired = true
+                        tryPlayKursiCandidates(candidates, index + 1, activeSession)
+                    }
+                    true
                 }
             }
-        }.start()
+            mediaPlayer = mp
+            mp.prepareAsync()
+        } catch (_: Exception) {
+            tryPlayKursiCandidates(candidates, index + 1, activeSession)
+        }
     }
 
     fun startKursiRecitation(activeSession: Int) {

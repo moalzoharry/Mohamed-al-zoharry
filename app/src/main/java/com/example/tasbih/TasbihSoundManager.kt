@@ -76,6 +76,10 @@ class TasbihSoundManager(private val context: Context) : TextToSpeech.OnInitList
 
     private var tts: TextToSpeech? = null
     private var isTtsReady = false
+    private var isTtsInitRequested = false
+    @Volatile
+    private var isReleased = false
+    private var pendingSpeakText: String? = null
     private var mediaPlayer: MediaPlayer? = null
 
     private val _selectedVoiceId = MutableStateFlow(prefs.getString("selected_voice_id", "hamd_waffaqana") ?: "hamd_waffaqana")
@@ -104,16 +108,32 @@ class TasbihSoundManager(private val context: Context) : TextToSpeech.OnInitList
 
     init {
         try {
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                if (!isReleased) ensureTtsInitialized()
+            }, 1800L)
+        } catch (_: Exception) {}
+    }
+
+    private fun ensureTtsInitialized() {
+        if (isReleased || isTtsInitRequested) return
+        isTtsInitRequested = true
+        try {
             tts = TextToSpeech(context.applicationContext, this)
         } catch (_: Exception) {}
     }
 
     override fun onInit(status: Int) {
+        if (isReleased) return
         if (status == TextToSpeech.SUCCESS) {
             val result = tts?.setLanguage(Locale("ar"))
             isTtsReady = (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED)
             tts?.setSpeechRate(0.92f)
             tts?.setPitch(1.05f)
+            val queued = pendingSpeakText
+            pendingSpeakText = null
+            if (isTtsReady && !queued.isNullOrEmpty()) {
+                speakText(queued)
+            }
         }
     }
 
@@ -266,6 +286,7 @@ class TasbihSoundManager(private val context: Context) : TextToSpeech.OnInitList
     }
 
     private fun speakText(text: String) {
+        ensureTtsInitialized()
         if (tts != null && isTtsReady) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
@@ -275,6 +296,8 @@ class TasbihSoundManager(private val context: Context) : TextToSpeech.OnInitList
                     tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null)
                 }
             } catch (_: Exception) {}
+        } else {
+            pendingSpeakText = text
         }
     }
 
@@ -313,6 +336,7 @@ class TasbihSoundManager(private val context: Context) : TextToSpeech.OnInitList
     }
 
     fun release() {
+        isReleased = true
         try {
             tts?.stop()
             tts?.shutdown()

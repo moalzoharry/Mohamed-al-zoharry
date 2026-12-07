@@ -111,6 +111,11 @@ fun AdhanLiveOverlayScreen(
     schedule: PrayerSchedule,
     muezzinName: String,
     isPlaying: Boolean,
+    isBuffering: Boolean = false,
+    audioPositionMs: Int = 0,
+    audioDurationMs: Int = 0,
+    isPostAdhanDuaa: Boolean = false,
+    postCompletionSecondsRemaining: Int? = null,
     wallpaperStyle: com.example.prayer.AdhanWallpaperStyle = com.example.prayer.AdhanWallpaperStyle.PRAYER_DYNAMIC,
     onStopAdhan: () -> Unit,
     onDismiss: () -> Unit,
@@ -132,19 +137,38 @@ fun AdhanLiveOverlayScreen(
         }
     }
 
-    // Progression of adhan phrases during playback
+    // Progression of adhan phrases strictly synchronized with real audio output
     var activeSentenceIndex by remember { mutableIntStateOf(0) }
     val listState = rememberLazyListState()
 
-    LaunchedEffect(isPlaying, sentences.size) {
-        if (isPlaying) {
-            // Cycle through sentences smoothly
-            while (true) {
-                delay(7000L) // Average phrase length in adhan
-                activeSentenceIndex = (activeSentenceIndex + 1) % sentences.size
-                listState.animateScrollToItem(activeSentenceIndex)
+    LaunchedEffect(isPlaying, isBuffering, isPostAdhanDuaa, audioPositionMs, audioDurationMs, sentences.size) {
+        when {
+            isPostAdhanDuaa -> {
+                activeSentenceIndex = sentences.lastIndex
+            }
+            !isPlaying -> {
+                activeSentenceIndex = 0
+            }
+            audioDurationMs > 12_000 -> {
+                val fraction = (audioPositionMs.toFloat() / audioDurationMs.toFloat()).coerceIn(0f, 0.999f)
+                val targetIndex = (fraction * sentences.size).toInt().coerceIn(0, sentences.lastIndex)
+                if (targetIndex != activeSentenceIndex) {
+                    activeSentenceIndex = targetIndex
+                }
+            }
+            else -> {
+                while (isPlaying) {
+                    delay(7000L)
+                    activeSentenceIndex = (activeSentenceIndex + 1) % sentences.size
+                }
             }
         }
+    }
+
+    LaunchedEffect(activeSentenceIndex) {
+        try {
+            listState.animateScrollToItem(activeSentenceIndex)
+        } catch (_: Exception) {}
     }
 
     var showPrayerCompanionDialog by remember { mutableStateOf(false) }
@@ -266,10 +290,17 @@ fun AdhanLiveOverlayScreen(
                         Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
-                            text = "بصوت: $muezzinName",
+                            text = when {
+                                postCompletionSecondsRemaining != null ->
+                                    "⏳ اكتمل الأذان والدعاء • تُغلق الشاشة تلقائياً خلال $postCompletionSecondsRemaining ثانية"
+                                isPostAdhanDuaa -> "🤲 الآن: دعاء ما بعد الأذان • الشيخ محمد متولي الشعراوي"
+                                isBuffering && !isPlaying -> "⏳ جاري تشغيل صوت: $muezzinName..."
+                                else -> "بصوت: $muezzinName"
+                            },
                             fontFamily = TajawalFontFamily,
                             fontSize = 13.sp,
-                            color = QuranGold
+                            color = QuranGold,
+                            textAlign = TextAlign.Center
                         )
 
                         Spacer(modifier = Modifier.height(6.dp))
@@ -301,7 +332,49 @@ fun AdhanLiveOverlayScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                if (isPostAdhanDuaa || postCompletionSecondsRemaining != null) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color(0xFF062C1E).copy(alpha = 0.88f),
+                        border = CardDefaults.outlinedCardBorder().copy(
+                            brush = Brush.horizontalGradient(listOf(QuranGold, Color.White, QuranGold)),
+                            width = 1.6.dp
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("adhan_post_duaa_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = if (isPostAdhanDuaa) {
+                                    "🎙️ دعاء ما بعد الأذان بصوت الشيخ الشعراوي"
+                                } else {
+                                    "🤲 دعاء ما بعد الأذان المأثور"
+                                },
+                                fontFamily = TajawalFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp,
+                                color = QuranGold
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "«اللَّهُمَّ رَبَّ هَذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ، آتِ سَيِّدَنَا مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ، وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ»",
+                                fontFamily = AmiriFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
+                                lineHeight = 28.sp,
+                                textAlign = TextAlign.Center,
+                                color = Color.White
+                            )
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
 
                 // 3. TASHKEEL ADHAN CHANT PHRASES LIST
                 Text(
@@ -477,7 +550,11 @@ fun AdhanLiveOverlayScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "غلق النافذة وإيقاف الأذان",
+                                text = if (postCompletionSecondsRemaining != null) {
+                                    "إغلاق الآن ($postCompletionSecondsRemaining ث)"
+                                } else {
+                                    "غلق النافذة وإيقاف الأذان"
+                                },
                                 fontFamily = TajawalFontFamily,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.5.sp,

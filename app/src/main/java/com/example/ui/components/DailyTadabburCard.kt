@@ -159,7 +159,9 @@ fun DailyTadabburCard(
                             type = "text/plain"
                             putExtra(Intent.EXTRA_TEXT, shareTxt)
                         }
-                        context.startActivity(Intent.createChooser(shareIntent, "مشاركة تدبر اليوم"))
+                        try {
+                            context.startActivity(Intent.createChooser(shareIntent, "مشاركة تدبر اليوم"))
+                        } catch (_: Exception) {}
                     },
                     modifier = Modifier.size(36.dp)
                 ) {

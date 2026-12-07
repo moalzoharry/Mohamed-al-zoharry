@@ -120,75 +120,89 @@ fun ReverentRecitationsScreen(
 
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
 
+    var activeTimeoutRunnable by remember { mutableStateOf<Runnable?>(null) }
+
     fun tryCandidates(candidates: List<String>, index: Int, activeSession: Int) {
         if (activeSession != playbackSessionId) return
+        activeTimeoutRunnable?.let { handler.removeCallbacks(it) }
+        activeTimeoutRunnable = null
+
         if (index >= candidates.size) {
             isBuffering = false
             isPlaying = false
             Toast.makeText(context, "تعذر تشغيل التلاوة حالياً، تأكد من اتصال الإنترنت", Toast.LENGTH_SHORT).show()
             return
         }
-        Thread {
-            val resolved = try {
-                AdhanAudioCacheManager.resolveWorkingAudioUrl(candidates[index])
-            } catch (_: Exception) {
-                null
+
+        val url = candidates[index]
+        var timeoutFired = false
+        try {
+            try { mediaPlayer?.release() } catch (_: Exception) {}
+            mediaPlayer = null
+
+            val timeoutRunnable = Runnable {
+                if (activeSession != playbackSessionId || timeoutFired) return@Runnable
+                timeoutFired = true
+                try { mediaPlayer?.release() } catch (_: Exception) {}
+                mediaPlayer = null
+                tryCandidates(candidates, index + 1, activeSession)
             }
-            handler.post {
-                if (activeSession != playbackSessionId) return@post
-                if (resolved == null) {
-                    tryCandidates(candidates, index + 1, activeSession)
-                    return@post
-                }
-                try {
-                    mediaPlayer?.release()
-                    val mp = MediaPlayer().apply {
-                        setAudioAttributes(
-                            AudioAttributes.Builder()
-                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                .setUsage(AudioAttributes.USAGE_MEDIA)
-                                .build()
-                        )
-                        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
-                        setDataSource(context.applicationContext, Uri.parse(resolved), headers)
-                        setOnPreparedListener { prepared ->
-                            if (activeSession != playbackSessionId) {
-                                try { prepared.release() } catch (_: Exception) {}
-                                return@setOnPreparedListener
-                            }
-                            isBuffering = false
-                            durationMs = prepared.duration.coerceAtLeast(1)
-                            prepared.start()
-                            isPlaying = true
-                        }
-                        setOnCompletionListener {
-                            isPlaying = false
-                            progress = 1f
-                        }
-                        setOnErrorListener { _, _, _ ->
-                            tryCandidates(candidates, index + 1, activeSession)
-                            true
-                        }
+            activeTimeoutRunnable = timeoutRunnable
+            handler.postDelayed(timeoutRunnable, 5000L)
+
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .build()
+                )
+                val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
+                setDataSource(context.applicationContext, Uri.parse(url), headers)
+                setOnPreparedListener { prepared ->
+                    handler.removeCallbacks(timeoutRunnable)
+                    if (activeSession != playbackSessionId || timeoutFired) {
+                        try { prepared.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
                     }
-                    mediaPlayer = mp
-                    mp.prepareAsync()
-                } catch (_: Exception) {
-                    tryCandidates(candidates, index + 1, activeSession)
+                    isBuffering = false
+                    durationMs = prepared.duration.coerceAtLeast(1)
+                    prepared.start()
+                    isPlaying = true
+                }
+                setOnCompletionListener {
+                    isPlaying = false
+                    progress = 1f
+                }
+                setOnErrorListener { _, _, _ ->
+                    handler.removeCallbacks(timeoutRunnable)
+                    if (!timeoutFired && activeSession == playbackSessionId) {
+                        timeoutFired = true
+                        tryCandidates(candidates, index + 1, activeSession)
+                    }
+                    true
                 }
             }
-        }.start()
+            mediaPlayer = mp
+            mp.prepareAsync()
+        } catch (_: Exception) {
+            activeTimeoutRunnable?.let { handler.removeCallbacks(it) }
+            tryCandidates(candidates, index + 1, activeSession)
+        }
     }
 
     fun playRecitation(recitation: ReverentRecitation) {
         if (currentPlayingId == recitation.id && mediaPlayer != null && !isBuffering) {
             mediaPlayer?.let { mp ->
-                if (mp.isPlaying) {
-                    mp.pause()
-                    isPlaying = false
-                } else {
-                    mp.start()
-                    isPlaying = true
-                }
+                try {
+                    if (mp.isPlaying) {
+                        mp.pause()
+                        isPlaying = false
+                    } else {
+                        mp.start()
+                        isPlaying = true
+                    }
+                } catch (_: Exception) {}
                 return
             }
         }

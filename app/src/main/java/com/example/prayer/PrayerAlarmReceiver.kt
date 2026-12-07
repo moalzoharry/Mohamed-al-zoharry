@@ -20,8 +20,35 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val isImsak = intent.getBooleanExtra(EXTRA_IS_IMSAK_ALARM, false)
         val isPreAdhan = intent.getBooleanExtra(EXTRA_IS_PRE_ADHAN, false)
         val preMinutes = intent.getIntExtra(EXTRA_PRE_MINUTES, 0)
+        val targetTimestampMs = intent.getLongExtra(EXTRA_TARGET_TIMESTAMP_MS, 0L)
         val alertModeStr = intent.getStringExtra(EXTRA_ALERT_MODE) ?: AdhanAlertMode.FULL_ADHAN.name
         val alertMode = try { AdhanAlertMode.valueOf(alertModeStr) } catch (_: Exception) { AdhanAlertMode.FULL_ADHAN }
+
+        val prefs = context.getSharedPreferences("prayer_prefs", Context.MODE_PRIVATE)
+        val now = System.currentTimeMillis()
+        val eventKey = when {
+            isImsak -> "imsak"
+            isPreAdhan -> "pre_$prayerId"
+            else -> prayerId
+        }
+        val lastHandledWallMs = prefs.getLong("last_handled_wall_$eventKey", 0L)
+        val lastFiredTargetMs = prefs.getLong("last_fired_target_ms_$eventKey", 0L)
+        val isDuplicateWithinWindow = (now - lastHandledWallMs) in 0L..180_000L
+        val isSameTargetTimestamp = targetTimestampMs > 0L &&
+            lastFiredTargetMs > 0L &&
+            kotlin.math.abs(targetTimestampMs - lastFiredTargetMs) < 120_000L &&
+            (now - lastHandledWallMs) < 600_000L
+
+        if (isDuplicateWithinWindow || isSameTargetTimestamp) {
+            LockScreenPrayerManager.ensureVisibleStandalone(context)
+            PrayerAlarmScheduler.rescheduleAll(context)
+            return
+        }
+
+        prefs.edit()
+            .putLong("last_handled_wall_$eventKey", now)
+            .putLong("last_fired_target_ms_$eventKey", if (targetTimestampMs > 0L) targetTimestampMs else now)
+            .commit()
 
         val settings = AdhanSettingsStore.load(context)
 
@@ -48,6 +75,13 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         }
 
         val prayerType = PrayerType.values().firstOrNull { it.id == prayerId } ?: PrayerType.DHUHR
+        val playsAudio = prayerType.hasAdhan &&
+            (alertMode == AdhanAlertMode.FULL_ADHAN || alertMode == AdhanAlertMode.TAKBEER_ONLY)
+        val lockedOrScreenOff = isDeviceLockedOrScreenOff(context)
+        val shouldInterruptWithOverlay = playsAudio &&
+            settings.floatingAdhanEnabled &&
+            (lockedOrScreenOff || !settings.doNotInterruptActiveApps)
+        val shouldWakeLockScreen = shouldInterruptWithOverlay && settings.wakeLockScreenOnAdhan && lockedOrScreenOff
 
         showPrayerNotification(
             context = context,
@@ -55,17 +89,19 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             prayerName = prayerName,
             cityName = cityName,
             openFloatingOnTap = settings.floatingAdhanEnabled && prayerType.hasAdhan,
-            wakeLockScreen = settings.wakeLockScreenOnAdhan && settings.floatingAdhanEnabled && prayerType.hasAdhan
+            wakeLockScreen = shouldWakeLockScreen,
+            silentNotificationChannel = playsAudio
         )
 
-        if (prayerType.hasAdhan && (alertMode == AdhanAlertMode.FULL_ADHAN || alertMode == AdhanAlertMode.TAKBEER_ONLY)) {
+        if (playsAudio) {
             playAdhanAudio(context, prayerType, prayerName, cityName, alertMode, settings)
 
-            if (settings.floatingAdhanEnabled) {
+            if (shouldInterruptWithOverlay) {
                 try {
                     val overlayIntent = Intent(context, MainActivity::class.java).apply {
                         action = ACTION_OPEN_ADHAN_OVERLAY
                         putExtra(EXTRA_PRAYER_ID, prayerId)
+                        putExtra(EXTRA_LAUNCHED_FROM_ALARM, true)
                         flags = Intent.FLAG_ACTIVITY_NEW_TASK or
                             Intent.FLAG_ACTIVITY_SINGLE_TOP or
                             Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -86,6 +122,18 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
 
         // Reschedule alarms for upcoming prayers
         PrayerAlarmScheduler.rescheduleAll(context)
+    }
+
+    private fun isDeviceLockedOrScreenOff(context: Context): Boolean {
+        return try {
+            val km = context.getSystemService(Context.KEYGUARD_SERVICE) as? android.app.KeyguardManager
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? android.os.PowerManager
+            val locked = km?.isKeyguardLocked == true
+            val interactive = pm?.isInteractive != false
+            locked || !interactive
+        } catch (_: Exception) {
+            false
+        }
     }
 
     private fun showPreAdhanNotification(
@@ -148,19 +196,29 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         prayerName: String,
         cityName: String,
         openFloatingOnTap: Boolean,
-        wakeLockScreen: Boolean = false
+        wakeLockScreen: Boolean = false,
+        silentNotificationChannel: Boolean = true
     ) {
         val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        val channelId = "prayer_adhan_channel_v2"
+        val channelId = if (silentNotificationChannel) {
+            "prayer_adhan_channel_v3"
+        } else {
+            "prayer_adhan_channel_v2"
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                "مواقيت الصلاة والأذان",
+                if (silentNotificationChannel) "مواقيت الصلاة والأذان (بدون نغمة إضافية)" else "مواقيت الصلاة والأذان",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "تنبيهات مواقيت الصلاة وصوت الأذان المبارك"
-                enableVibration(true)
+                if (silentNotificationChannel) {
+                    setSound(null, null)
+                    enableVibration(false)
+                } else {
+                    enableVibration(true)
+                }
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
             }
             nm.createNotificationChannel(channel)
@@ -170,6 +228,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             if (openFloatingOnTap) {
                 action = ACTION_OPEN_ADHAN_OVERLAY
                 putExtra(EXTRA_PRAYER_ID, prayerId)
+                putExtra(EXTRA_LAUNCHED_FROM_ALARM, wakeLockScreen)
             }
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
@@ -234,6 +293,12 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+            .apply {
+                if (silentNotificationChannel) {
+                    setSilent(true)
+                    setOnlyAlertOnce(true)
+                }
+            }
             .addAction(
                 android.R.drawable.checkbox_on_background,
                 com.example.util.LocalizationManager.getActionDone(lang),
@@ -241,7 +306,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             )
             .addAction(
                 android.R.drawable.ic_menu_close_clear_cancel,
-                com.example.util.LocalizationManager.getActionDismiss(lang),
+                if (silentNotificationChannel) "✕ إيقاف الأذان" else com.example.util.LocalizationManager.getActionDismiss(lang),
                 dismissPendingIntent
             )
             .addAction(
@@ -333,6 +398,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         const val EXTRA_IS_PRE_ADHAN = "extra_is_pre_adhan"
         const val EXTRA_PRE_MINUTES = "extra_pre_minutes"
         const val EXTRA_IS_IMSAK_ALARM = "extra_is_imsak_alarm"
+        const val EXTRA_TARGET_TIMESTAMP_MS = "extra_target_timestamp_ms"
+        const val EXTRA_LAUNCHED_FROM_ALARM = "extra_launched_from_alarm"
         const val ACTION_OPEN_ADHAN_OVERLAY = "com.example.prayer.ACTION_OPEN_ADHAN_OVERLAY"
 
         private fun shouldShowImsakToday(mode: ImsakReminderMode): Boolean {

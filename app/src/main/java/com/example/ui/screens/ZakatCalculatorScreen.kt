@@ -420,7 +420,9 @@ fun ZakatCalculatorScreen(
                                 type = "text/plain"
                                 putExtra(Intent.EXTRA_TEXT, report)
                             }
-                            context.startActivity(Intent.createChooser(intent, "مشاركة ملخص الزكاة"))
+                            try {
+                                context.startActivity(Intent.createChooser(intent, "مشاركة ملخص الزكاة"))
+                            } catch (_: Exception) {}
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = IslamicGreen),
                         shape = RoundedCornerShape(14.dp),

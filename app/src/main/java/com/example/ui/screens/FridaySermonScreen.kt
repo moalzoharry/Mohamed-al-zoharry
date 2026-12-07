@@ -188,9 +188,10 @@ fun FridaySermonScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            mediaPlayer?.release()
+            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            try { mediaPlayer?.release() } catch (_: Exception) {}
             mediaPlayer = null
-            if (recordingState != RecordingState.IDLE) {
+            if (manager.recordingState.value != RecordingState.IDLE) {
                 manager.cancelRecording()
             }
         }
@@ -198,13 +199,15 @@ fun FridaySermonScreen(
 
     fun playSermon(item: FridaySermonItem) {
         if (playingSermonId == item.id && isPlaying) {
-            mediaPlayer?.pause()
+            try { mediaPlayer?.pause() } catch (_: Exception) {}
             isPlaying = false
         } else if (playingSermonId == item.id && !isPlaying && mediaPlayer != null) {
-            mediaPlayer?.start()
-            isPlaying = true
+            try {
+                mediaPlayer?.start()
+                isPlaying = true
+            } catch (_: Exception) {}
         } else {
-            mediaPlayer?.release()
+            try { mediaPlayer?.release() } catch (_: Exception) {}
             mediaPlayer = null
             try {
                 val mp = MediaPlayer().apply {
@@ -252,7 +255,11 @@ fun FridaySermonScreen(
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, "تسجيل خطبة الجمعة: ${item.title}\nمسجد ${item.mosqueName}")
             }
-            context.startActivity(Intent.createChooser(sendIntent, "مشاركة خطبة الجمعة"))
+            try {
+                context.startActivity(Intent.createChooser(sendIntent, "مشاركة خطبة الجمعة"))
+            } catch (_: Exception) {
+                Toast.makeText(context, "لا يوجد تطبيق متاح للمشاركة", Toast.LENGTH_SHORT).show()
+            }
         }
     }
 
@@ -783,7 +790,9 @@ fun FridaySermonScreen(
                                         IconButton(
                                             onClick = {
                                                 if (playingSermonId == item.id) {
-                                                    mediaPlayer?.stop()
+                                                    try { mediaPlayer?.stop() } catch (_: Exception) {}
+                                                    try { mediaPlayer?.release() } catch (_: Exception) {}
+                                                    mediaPlayer = null
                                                     isPlaying = false
                                                     playingSermonId = null
                                                 }

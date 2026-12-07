@@ -503,7 +503,9 @@ fun DonationSadaqahSheet(
                             "تطبيق الفرقان بلس Al-Furqan Plus الشامل: القرآن الكريم بتفاسيره وتلاواته، مواقيت الصلاة والأذان، اتجاه القبلة، الأذكار والسبحة، وقف مجاني خالص لوجه الله تعالى:\nhttps://play.google.com/store/apps/details?id=${context.packageName}"
                         )
                     }
-                    context.startActivity(Intent.createChooser(shareIntent, "مشاركة صدقة النشر"))
+                    try {
+                        context.startActivity(Intent.createChooser(shareIntent, "مشاركة صدقة النشر"))
+                    } catch (_: Exception) {}
                 },
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier

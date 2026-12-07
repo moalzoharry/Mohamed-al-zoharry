@@ -140,10 +140,14 @@ object AdhanAudioCacheManager {
     }
 
     fun buildCandidateUrls(muezzin: AdhanMuezzin): List<String> {
-        val base = buildList {
+        return buildList {
             add(muezzin.audioUrl)
             addAll(muezzin.fallbackUrls)
         }.distinct()
+    }
+
+    private fun buildCandidateUrlsForCache(muezzin: AdhanMuezzin): List<String> {
+        val base = buildCandidateUrls(muezzin)
         if (muezzin == AdhanMuezzin.NASSER_AL_QATAMI) {
             val discovered = discoverArchiveAudioUrl("adhan.notifications", listOf("nasser", "qatami"))
             if (discovered != null && discovered !in base) {
@@ -154,9 +158,24 @@ object AdhanAudioCacheManager {
     }
 
     fun buildShaarawyPostAdhanCandidates(): List<String> {
+        val arabicAndLatinTokens = listOf(
+            "اذان",
+            "الاذان",
+            "الدعوه",
+            "التامه",
+            "shaaraw",
+            "doaa",
+            "dua",
+            "azan"
+        )
         val discovered = listOfNotNull(
-            discoverArchiveAudioUrl("adhan.notifications", listOf("shaaraw", "doaa", "dua")),
-            discoverArchiveAudioUrl("doaa-baad-el-azan-shaarawy", listOf("shaaraw", "doaa", "azan")),
+            discoverArchiveAudioUrl(
+                identifier = "Islamic_Tape-258_uP_bY_mUSLEm",
+                matchTokens = arabicAndLatinTokens,
+                fallbackTrackNumber = "24"
+            ),
+            discoverArchiveAudioUrl("adhan.notifications", arabicAndLatinTokens),
+            discoverArchiveAudioUrl("doaa-baad-el-azan-shaarawy", arabicAndLatinTokens),
             discoverArchiveAudioUrl("shaarawy-doaa-azan", emptyList())
         )
         return (discovered + listOf(
@@ -224,7 +243,7 @@ object AdhanAudioCacheManager {
         getCachedFileIfValid(context, muezzin.id)?.let { return it }
         val targetFile = getCachedFile(context, muezzin.id)
         val tempFile = File(getCacheDir(context), "${muezzin.id}.tmp")
-        return downloadCandidateListToFile(buildCandidateUrls(muezzin), targetFile, tempFile)
+        return downloadCandidateListToFile(buildCandidateUrlsForCache(muezzin), targetFile, tempFile)
     }
 
     fun downloadCustomBlocking(context: Context, key: String, candidates: List<String>): File? {
@@ -291,12 +310,34 @@ object AdhanAudioCacheManager {
         return null
     }
 
-    fun discoverArchiveAudioUrl(identifier: String, matchTokens: List<String> = emptyList()): String? {
+    private fun normalizeLookupText(raw: String): String {
+        return raw.lowercase()
+            .replace(Regex("[\u064B-\u065F\u0670\u0640]"), "")
+            .replace('أ', 'ا')
+            .replace('إ', 'ا')
+            .replace('آ', 'ا')
+            .replace('ة', 'ه')
+            .replace('ى', 'ي')
+    }
+
+    private fun encodeArchivePath(fileName: String): String {
+        return fileName.split("/")
+            .filter { it.isNotEmpty() }
+            .joinToString("/") { segment ->
+                java.net.URLEncoder.encode(segment, "UTF-8").replace("+", "%20")
+            }
+    }
+
+    fun discoverArchiveAudioUrl(
+        identifier: String,
+        matchTokens: List<String> = emptyList(),
+        fallbackTrackNumber: String? = null
+    ): String? {
         var connection: HttpURLConnection? = null
         return try {
             connection = (URL("https://archive.org/metadata/$identifier/files").openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3500
-                readTimeout = 3500
+                connectTimeout = 4000
+                readTimeout = 4000
                 requestMethod = "GET"
                 setRequestProperty("User-Agent", "Mozilla/5.0 (Android; Mobile)")
             }
@@ -304,22 +345,39 @@ object AdhanAudioCacheManager {
             val body = connection.inputStream.bufferedReader().use { it.readText() }
             val json = JSONObject(body)
             val result = json.optJSONArray("result") ?: return null
+            val normalizedTokens = matchTokens.map { normalizeLookupText(it) }.filter { it.isNotBlank() }
+
+            var bestMp3ByToken: String? = null
+            var bestMp3ByTrack: String? = null
             var oggCandidate: String? = null
+
             for (i in 0 until result.length()) {
                 val item = result.optJSONObject(i) ?: continue
                 val name = item.optString("name")
                 val lower = name.lowercase()
-                val tokenMatch = matchTokens.isEmpty() || matchTokens.any { token -> lower.contains(token) }
+                val isAudioMp3OrM4a = lower.endsWith(".mp3") || lower.endsWith(".m4a")
+                val isOgg = lower.endsWith(".ogg")
+                if (!isAudioMp3OrM4a && !isOgg) continue
+
+                val searchable = normalizeLookupText("$name ${item.optString("title")}")
+                val tokenMatch = normalizedTokens.isEmpty() || normalizedTokens.any { token -> searchable.contains(token) }
+                val trackStr = item.optString("track")
+                val trackMatch = !fallbackTrackNumber.isNullOrBlank() &&
+                    (trackStr == fallbackTrackNumber || name.contains(fallbackTrackNumber))
+
+                val url = "https://archive.org/download/$identifier/${encodeArchivePath(name)}"
                 if (tokenMatch) {
-                    val encoded = java.net.URLEncoder.encode(name, "UTF-8").replace("+", "%20")
-                    if (lower.endsWith(".mp3") || lower.endsWith(".m4a")) {
-                        return "https://archive.org/download/$identifier/$encoded"
-                    } else if (lower.endsWith(".ogg") && oggCandidate == null) {
-                        oggCandidate = "https://archive.org/download/$identifier/$encoded"
+                    if (isAudioMp3OrM4a && bestMp3ByToken == null) {
+                        bestMp3ByToken = url
+                        break
+                    } else if (isOgg && oggCandidate == null) {
+                        oggCandidate = url
                     }
+                } else if (trackMatch && isAudioMp3OrM4a && bestMp3ByTrack == null) {
+                    bestMp3ByTrack = url
                 }
             }
-            oggCandidate
+            bestMp3ByToken ?: bestMp3ByTrack ?: oggCandidate
         } catch (_: Exception) {
             null
         } finally {

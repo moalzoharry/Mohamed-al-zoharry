@@ -19,6 +19,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
 
         when (action) {
             ACTION_DONE -> {
+                com.example.prayer.AdhanPlaybackService.stop(context)
                 // Dismiss the notification
                 if (notificationId != -1) {
                     nm?.cancel(notificationId)
@@ -36,6 +37,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             }
 
             ACTION_DISMISS -> {
+                com.example.prayer.AdhanPlaybackService.stop(context)
                 // Simply dismiss the notification
                 if (notificationId != -1) {
                     nm?.cancel(notificationId)
@@ -43,6 +45,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             }
 
             ACTION_SETTINGS -> {
+                com.example.prayer.AdhanPlaybackService.stop(context)
                 // Dismiss notification and launch app to settings
                 if (notificationId != -1) {
                     nm?.cancel(notificationId)
@@ -51,7 +54,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
                     flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
                     putExtra("OPEN_SETTINGS", true)
                 }
-                context.startActivity(launchIntent)
+                try {
+                    context.startActivity(launchIntent)
+                } catch (_: Exception) {}
             }
         }
     }

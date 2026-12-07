@@ -49,8 +49,12 @@ object PrayerAlarmScheduler {
                 PrayerTimesCalculator.applyManualOffset(it, cfg.manualOffsetMinutes, tz)
             }
 
+            val recentlyFiredTargetMs = prefs.getLong("last_fired_target_ms_${prayer.id}", 0L)
             var targetTimeMillis = todayAdjusted?.timestampMillis ?: 0L
-            if (targetTimeMillis <= now) {
+            if (
+                targetTimeMillis <= now + 5_000L ||
+                (recentlyFiredTargetMs > 0L && kotlin.math.abs(targetTimeMillis - recentlyFiredTargetMs) < 180_000L)
+            ) {
                 targetTimeMillis = tomorrowAdjusted?.timestampMillis ?: 0L
             }
 
@@ -71,8 +75,12 @@ object PrayerAlarmScheduler {
             // Pre-Adhan Reminder Alarm
             if (cfg.preAdhanMinutes > 0) {
                 val preOffsetMs = cfg.preAdhanMinutes * 60_000L
+                val recentPreTargetMs = prefs.getLong("last_fired_target_ms_pre_${prayer.id}", 0L)
                 var preTriggerMillis = (todayAdjusted?.timestampMillis ?: 0L) - preOffsetMs
-                if (preTriggerMillis <= now) {
+                if (
+                    preTriggerMillis <= now + 5_000L ||
+                    (recentPreTargetMs > 0L && kotlin.math.abs(preTriggerMillis - recentPreTargetMs) < 180_000L)
+                ) {
                     preTriggerMillis = (tomorrowAdjusted?.timestampMillis ?: 0L) - preOffsetMs
                 }
                 if (preTriggerMillis > now) {
@@ -103,8 +111,12 @@ object PrayerAlarmScheduler {
             val tomorrowFajrAdjusted = tomorrowRaw[PrayerType.FAJR]?.let {
                 PrayerTimesCalculator.applyManualOffset(it, fajrOffset - imsakOffset, tz)
             }
+            val recentImsakTargetMs = prefs.getLong("last_fired_target_ms_imsak", 0L)
             var imsakTriggerMillis = todayFajrAdjusted?.timestampMillis ?: 0L
-            if (imsakTriggerMillis <= now) {
+            if (
+                imsakTriggerMillis <= now + 5_000L ||
+                (recentImsakTargetMs > 0L && kotlin.math.abs(imsakTriggerMillis - recentImsakTargetMs) < 180_000L)
+            ) {
                 imsakTriggerMillis = tomorrowFajrAdjusted?.timestampMillis ?: 0L
             }
             if (imsakTriggerMillis > now) {
@@ -147,6 +159,7 @@ object PrayerAlarmScheduler {
             putExtra(PrayerAlarmReceiver.EXTRA_IS_PRE_ADHAN, isPreAdhan)
             putExtra(PrayerAlarmReceiver.EXTRA_PRE_MINUTES, preMinutes)
             putExtra(PrayerAlarmReceiver.EXTRA_IS_IMSAK_ALARM, isImsak)
+            putExtra(PrayerAlarmReceiver.EXTRA_TARGET_TIMESTAMP_MS, triggerAtMillis)
         }
 
         val pendingIntent = PendingIntent.getBroadcast(

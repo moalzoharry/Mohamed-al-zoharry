@@ -52,6 +52,7 @@ class QuranRepository(private val context: Context) {
     private val surahCache = mutableMapOf<Int, List<Ayah>>()
 
     // In-memory cache for full Quran and Tafsirs loaded from assets on demand
+    private val assetsJsonLock = Any()
     private var cachedQuranJson: org.json.JSONObject? = null
     private var cachedJalalaynJson: org.json.JSONObject? = null
     private var cachedMuyassarJson: org.json.JSONObject? = null
@@ -66,13 +67,11 @@ class QuranRepository(private val context: Context) {
     val periodicDhikrFlow = _periodicDhikrFlow.asStateFlow()
 
     init {
-        // Pre-populate Surah 1 (Al-Fatihah)
-        loadSurahFromAssets(1)?.let {
-            surahCache[1] = it
-        }
-
-        // Asynchronously ensure full Quran (6,236 verses) is indexed in Room after startup frames settle
-        kotlinx.coroutines.CoroutineScope(Dispatchers.IO).launch {
+        // Asynchronously pre-populate Surah 1 & ensure full Quran (6,236 verses) is indexed in Room off the main thread
+        CoroutineScope(Dispatchers.IO).launch {
+            if (surahCache[1] == null) {
+                loadSurahFromAssets(1)?.let { surahCache[1] = it }
+            }
             kotlinx.coroutines.delay(2500L)
             ensureDatabasePopulated()
         }
@@ -251,31 +250,33 @@ class QuranRepository(private val context: Context) {
      */
     private fun loadSurahFromAssets(surahNumber: Int): List<Ayah>? {
         return try {
-            if (cachedQuranJson == null) {
-                context.assets.open("quran_uthmani.json").bufferedReader().use {
-                    cachedQuranJson = org.json.JSONObject(it.readText())
+            val (surahAyahsArray, surahJalalaynObj, surahMuyassarObj) = synchronized(assetsJsonLock) {
+                if (cachedQuranJson == null) {
+                    context.assets.open("quran_uthmani.json").bufferedReader().use {
+                        cachedQuranJson = org.json.JSONObject(it.readText())
+                    }
                 }
+                if (cachedJalalaynJson == null) {
+                    try {
+                        context.assets.open("tafsir_jalalayn.json").bufferedReader().use {
+                            cachedJalalaynJson = org.json.JSONObject(it.readText())
+                        }
+                    } catch (_: Exception) {}
+                }
+                if (cachedMuyassarJson == null) {
+                    try {
+                        context.assets.open("tafsir_muyassar.json").bufferedReader().use {
+                            cachedMuyassarJson = org.json.JSONObject(it.readText())
+                        }
+                    } catch (_: Exception) {}
+                }
+                Triple(
+                    cachedQuranJson?.optJSONArray(surahNumber.toString()),
+                    cachedJalalaynJson?.optJSONObject(surahNumber.toString()),
+                    cachedMuyassarJson?.optJSONObject(surahNumber.toString())
+                )
             }
-            val surahAyahsArray = cachedQuranJson?.optJSONArray(surahNumber.toString()) ?: return null
-
-            if (cachedJalalaynJson == null) {
-                try {
-                    context.assets.open("tafsir_jalalayn.json").bufferedReader().use {
-                        cachedJalalaynJson = org.json.JSONObject(it.readText())
-                    }
-                } catch (_: Exception) {}
-            }
-
-            if (cachedMuyassarJson == null) {
-                try {
-                    context.assets.open("tafsir_muyassar.json").bufferedReader().use {
-                        cachedMuyassarJson = org.json.JSONObject(it.readText())
-                    }
-                } catch (_: Exception) {}
-            }
-
-            val surahJalalaynObj = cachedJalalaynJson?.optJSONObject(surahNumber.toString())
-            val surahMuyassarObj = cachedMuyassarJson?.optJSONObject(surahNumber.toString())
+            if (surahAyahsArray == null) return null
 
             val ayahs = mutableListOf<Ayah>()
             for (i in 0 until surahAyahsArray.length()) {

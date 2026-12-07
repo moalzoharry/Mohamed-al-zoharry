@@ -103,39 +103,50 @@ class MainActivity : ComponentActivity() {
 
     private val viewModel: QuranViewModel by viewModels()
     private val pendingScreenRoute = kotlinx.coroutines.flow.MutableStateFlow<QuranScreen?>(null)
+    private val launchedForAdhanOverlayState = kotlinx.coroutines.flow.MutableStateFlow(false)
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
         when (intent.action) {
             com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_READER -> {
+                launchedForAdhanOverlayState.value = false
                 val surah = intent.getIntExtra(com.example.prayer.LockScreenPrayerManager.EXTRA_SURAH_NUM, 1)
                 val ayah = intent.getIntExtra(com.example.prayer.LockScreenPrayerManager.EXTRA_AYAH_NUM, 1)
                 viewModel.loadSurah(surah, ayah)
                 pendingScreenRoute.value = QuranScreen.Reader(surah, ayah)
             }
             com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_QIBLA -> {
+                launchedForAdhanOverlayState.value = false
                 pendingScreenRoute.value = QuranScreen.Qibla
             }
             com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_ADHKAR -> {
+                launchedForAdhanOverlayState.value = false
                 pendingScreenRoute.value = QuranScreen.Adhkar()
             }
             com.example.prayer.LockScreenPrayerManager.ACTION_OPEN_KHATMAH -> {
+                launchedForAdhanOverlayState.value = false
                 pendingScreenRoute.value = QuranScreen.KhatmahTracker
             }
             com.example.tasbih.LockScreenTasbihManager.ACTION_OPEN_TASBIH -> {
+                launchedForAdhanOverlayState.value = false
                 pendingScreenRoute.value = QuranScreen.Tasbih
             }
             com.example.reminder.PostPrayerAdhkarScheduler.ACTION_OPEN_AFTER_PRAYER_ADHKAR -> {
+                launchedForAdhanOverlayState.value = false
                 pendingScreenRoute.value = QuranScreen.Adhkar(AdhkarCategory.AFTER_PRAYER)
             }
             com.example.reminder.PostPrayerAdhkarScheduler.ACTION_OPEN_SUNNAH_RAWATIB -> {
+                launchedForAdhanOverlayState.value = false
                 pendingScreenRoute.value = QuranScreen.SunnahRawatib
             }
             com.example.reminder.SleepCompanionScheduler.ACTION_OPEN_SLEEP_COMPANION -> {
+                launchedForAdhanOverlayState.value = false
                 pendingScreenRoute.value = QuranScreen.SleepCompanion
             }
             com.example.prayer.PrayerAlarmReceiver.ACTION_OPEN_ADHAN_OVERLAY -> {
+                val fromAlarm = intent.getBooleanExtra(com.example.prayer.PrayerAlarmReceiver.EXTRA_LAUNCHED_FROM_ALARM, false)
+                launchedForAdhanOverlayState.value = fromAlarm
                 val prayerId = intent.getStringExtra(com.example.prayer.PrayerAlarmReceiver.EXTRA_PRAYER_ID)
                 val pType = com.example.prayer.PrayerType.values().firstOrNull { it.id == prayerId }
                     ?: com.example.prayer.PrayerType.DHUHR
@@ -144,10 +155,12 @@ class MainActivity : ComponentActivity() {
                 pendingScreenRoute.value = QuranScreen.PrayerTimes
             }
             com.example.reminder.WirdCompanionScheduler.ACTION_OPEN_WIRD -> {
+                launchedForAdhanOverlayState.value = false
                 val isEve = intent.getBooleanExtra(com.example.reminder.WirdCompanionScheduler.EXTRA_IS_EVENING, false)
                 pendingScreenRoute.value = QuranScreen.MorningEveningWird(isEve)
             }
             else -> {
+                launchedForAdhanOverlayState.value = false
                 when {
                     intent.hasExtra("TARGET_SURAH_NUMBER") -> {
                         val surah = intent.getIntExtra("TARGET_SURAH_NUMBER", 1).coerceIn(1, 114)
@@ -224,20 +237,26 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        // Schedule 10:00 AM and 5:00 PM Wird Alarms
-        com.example.reminder.WirdCompanionScheduler.scheduleDailyWirds(this)
-        // Schedule Islamic Sunnah fasts (Mon/Thu, White days) and holy seasons
-        com.example.reminder.IslamicOccasionsScheduler.scheduleAll(this)
-        // Schedule persistent daily Surah Al-Waqiah & Thursday-after-Isha Surah Al-Kahf alerts
-        com.example.reminder.NotificationPolicyManager.schedulePersistentSurahReminders(this)
-        // Ensure persistent prayer & tasbih bars and self-healing keep-alive watchdog are active
-        com.example.prayer.LockScreenPrayerManager.ensureVisibleStandalone(this)
-        com.example.tasbih.LockScreenTasbihManager.update(this)
-
         setContent {
             val settings by viewModel.settings.collectAsState()
             val isDarkTheme = settings.theme.isDark
             val systemInDark = androidx.compose.foundation.isSystemInDarkTheme()
+
+            androidx.compose.runtime.LaunchedEffect(Unit) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    try {
+                        // Schedule 10:00 AM and 5:00 PM Wird Alarms
+                        com.example.reminder.WirdCompanionScheduler.scheduleDailyWirds(this@MainActivity)
+                        // Schedule Islamic Sunnah fasts (Mon/Thu, White days) and holy seasons
+                        com.example.reminder.IslamicOccasionsScheduler.scheduleAll(this@MainActivity)
+                        // Schedule persistent daily Surah Al-Waqiah & Thursday-after-Isha Surah Al-Kahf alerts
+                        com.example.reminder.NotificationPolicyManager.schedulePersistentSurahReminders(this@MainActivity)
+                        // Ensure persistent prayer & tasbih bars and self-healing keep-alive watchdog are active
+                        com.example.prayer.LockScreenPrayerManager.ensureVisibleStandalone(this@MainActivity)
+                        com.example.tasbih.LockScreenTasbihManager.update(this@MainActivity)
+                    } catch (_: Exception) {}
+                }
+            }
 
             androidx.compose.runtime.LaunchedEffect(systemInDark, settings.autoNightMode) {
                 viewModel.checkAutoNightMode(isSystemInDark = systemInDark)
@@ -277,6 +296,10 @@ class MainActivity : ComponentActivity() {
                         listOf(QuranScreen.Home, QuranScreen.MorningEveningWird(isEve))
                     }
                     intent?.action == com.example.prayer.PrayerAlarmReceiver.ACTION_OPEN_ADHAN_OVERLAY -> {
+                        launchedForAdhanOverlayState.value = intent?.getBooleanExtra(
+                            com.example.prayer.PrayerAlarmReceiver.EXTRA_LAUNCHED_FROM_ALARM,
+                            false
+                        ) == true
                         val prayerId = intent?.getStringExtra(com.example.prayer.PrayerAlarmReceiver.EXTRA_PRAYER_ID)
                         val pType = com.example.prayer.PrayerType.values().firstOrNull { it.id == prayerId }
                             ?: com.example.prayer.PrayerType.DHUHR
@@ -339,10 +362,77 @@ class MainActivity : ComponentActivity() {
 
             val activeAdhanOverlayPrayer by viewModel.activeAdhanOverlayPrayer.collectAsState()
             val adhanAdvSettings by viewModel.adhanSettings.collectAsState()
-            LaunchedEffect(activeAdhanOverlayPrayer, adhanAdvSettings.wakeLockScreenOnAdhan) {
-                updateLockScreenAdhanWindowFlags(
-                    activeAdhanOverlayPrayer != null && adhanAdvSettings.wakeLockScreenOnAdhan
-                )
+            val adhanPlayerState by viewModel.adhanPlayerState.collectAsState()
+            val servicePlaybackState by com.example.prayer.AdhanPlaybackService.playbackStateFlow.collectAsState()
+            val launchedForAdhanOverlay by launchedForAdhanOverlayState.collectAsState()
+
+            val isAdhanAudioCurrentlyRunning =
+                servicePlaybackState.isActive || adhanPlayerState.isPlaying || adhanPlayerState.isBuffering
+
+            var sawPlaybackStartForOverlay by remember(activeAdhanOverlayPrayer) { mutableStateOf(false) }
+            var postCompletionCountdownSeconds by remember(activeAdhanOverlayPrayer) { mutableStateOf<Int?>(null) }
+
+            LaunchedEffect(activeAdhanOverlayPrayer, isAdhanAudioCurrentlyRunning) {
+                if (activeAdhanOverlayPrayer != null && isAdhanAudioCurrentlyRunning) {
+                    sawPlaybackStartForOverlay = true
+                    postCompletionCountdownSeconds = null
+                }
+            }
+
+            // Hold wake/lockscreen window flags while Adhan overlay is active or during its 30s closing countdown
+            LaunchedEffect(
+                activeAdhanOverlayPrayer,
+                adhanAdvSettings.wakeLockScreenOnAdhan,
+                isAdhanAudioCurrentlyRunning,
+                postCompletionCountdownSeconds
+            ) {
+                val keepLit = activeAdhanOverlayPrayer != null &&
+                    adhanAdvSettings.wakeLockScreenOnAdhan &&
+                    (isAdhanAudioCurrentlyRunning || postCompletionCountdownSeconds != null)
+                updateLockScreenAdhanWindowFlags(keepLit)
+            }
+
+            // Wait ~30 seconds after Adhan & Shaarawy Duaa finish before auto-closing the overlay
+            LaunchedEffect(
+                activeAdhanOverlayPrayer,
+                isAdhanAudioCurrentlyRunning,
+                sawPlaybackStartForOverlay,
+                launchedForAdhanOverlay
+            ) {
+                if (activeAdhanOverlayPrayer == null) {
+                    postCompletionCountdownSeconds = null
+                    return@LaunchedEffect
+                }
+
+                val closeAndRelease = {
+                    postCompletionCountdownSeconds = null
+                    viewModel.closeAdhanOverlay()
+                    updateLockScreenAdhanWindowFlags(false)
+                    if (launchedForAdhanOverlayState.value) {
+                        launchedForAdhanOverlayState.value = false
+                        try { moveTaskToBack(true) } catch (_: Exception) {}
+                        if (intent?.action == com.example.prayer.PrayerAlarmReceiver.ACTION_OPEN_ADHAN_OVERLAY) {
+                            try { finish() } catch (_: Exception) {}
+                        }
+                    }
+                }
+
+                if (sawPlaybackStartForOverlay && !isAdhanAudioCurrentlyRunning) {
+                    for (sec in 30 downTo 1) {
+                        postCompletionCountdownSeconds = sec
+                        kotlinx.coroutines.delay(1000L)
+                    }
+                    closeAndRelease()
+                } else if (!sawPlaybackStartForOverlay && !isAdhanAudioCurrentlyRunning) {
+                    postCompletionCountdownSeconds = null
+                    kotlinx.coroutines.delay(30_000L)
+                    closeAndRelease()
+                } else {
+                    postCompletionCountdownSeconds = null
+                    // Hard failsafe: never keep screen/activity held beyond 6 minutes
+                    kotlinx.coroutines.delay(360_000L)
+                    closeAndRelease()
+                }
             }
             val homeListState = rememberLazyListState()
 
@@ -822,16 +912,16 @@ class MainActivity : ComponentActivity() {
                             val prayerSchedule by viewModel.prayerSchedule.collectAsState()
                             val selectedMuezzin by viewModel.selectedMuezzin.collectAsState()
                             val customMuezzin by viewModel.customMuezzin.collectAsState()
-                            val adhanPlayerState by viewModel.adhanPlayerState.collectAsState()
+                            val overlayPlayerState by viewModel.adhanPlayerState.collectAsState()
                             val advSettings by viewModel.adhanSettings.collectAsState()
 
                             // Flip-phone face-down to silence active overlay / preview Adhan
-                            androidx.compose.runtime.DisposableEffect(advSettings.flipToSilence, adhanPlayerState.isPlaying) {
+                            androidx.compose.runtime.DisposableEffect(advSettings.flipToSilence, overlayPlayerState.isPlaying) {
                                 val sm = getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
                                 val accel = sm?.getDefaultSensor(android.hardware.Sensor.TYPE_ACCELEROMETER)
                                 var sawFaceUp = false
                                 var faceDownSince = 0L
-                                val listener = if (advSettings.flipToSilence && adhanPlayerState.isPlaying && accel != null) {
+                                val listener = if (advSettings.flipToSilence && overlayPlayerState.isPlaying && accel != null) {
                                     object : android.hardware.SensorEventListener {
                                         override fun onSensorChanged(event: android.hardware.SensorEvent?) {
                                             val z = event?.values?.getOrNull(2) ?: return
@@ -860,27 +950,67 @@ class MainActivity : ComponentActivity() {
                             }
 
                             val lastReadProgress by viewModel.lastRead.collectAsState()
+                            val isVoiceAudibleNow =
+                                servicePlaybackState.isAudioStarted || overlayPlayerState.isPlaying
+                            val isVoiceBufferingNow =
+                                (servicePlaybackState.isActive && !servicePlaybackState.isAudioStarted) ||
+                                    overlayPlayerState.isBuffering
+                            val livePosMs = if (servicePlaybackState.isActive) {
+                                servicePlaybackState.positionMs
+                            } else {
+                                overlayPlayerState.positionMs
+                            }
+                            val liveDurMs = if (servicePlaybackState.isActive) {
+                                servicePlaybackState.durationMs
+                            } else {
+                                overlayPlayerState.durationMs
+                            }
 
                             AdhanLiveOverlayScreen(
                                 prayerType = prayerType,
                                 schedule = prayerSchedule,
                                 muezzinName = if (customMuezzin.isEnabled && customMuezzin.filePath.isNotEmpty()) customMuezzin.name else selectedMuezzin.nameArabic,
-                                isPlaying = adhanPlayerState.isPlaying || com.example.prayer.AdhanPlaybackService.isServicePlaying,
+                                isPlaying = isVoiceAudibleNow,
+                                isBuffering = isVoiceBufferingNow,
+                                audioPositionMs = livePosMs,
+                                audioDurationMs = liveDurMs,
+                                isPostAdhanDuaa = servicePlaybackState.isActive && servicePlaybackState.isPostAdhan,
+                                postCompletionSecondsRemaining = postCompletionCountdownSeconds,
                                 wallpaperStyle = advSettings.wallpaperStyle,
-                                onStopAdhan = { viewModel.stopAdhanPreview() },
-                                onDismiss = { viewModel.closeAdhanOverlay() },
-                                onNavigateToQibla = {
+                                onStopAdhan = {
+                                    postCompletionCountdownSeconds = null
+                                    viewModel.stopAdhanPreview()
+                                },
+                                onDismiss = {
+                                    postCompletionCountdownSeconds = null
                                     viewModel.closeAdhanOverlay()
+                                    updateLockScreenAdhanWindowFlags(false)
+                                    if (launchedForAdhanOverlayState.value) {
+                                        launchedForAdhanOverlayState.value = false
+                                        try { moveTaskToBack(true) } catch (_: Exception) {}
+                                        if (intent?.action == com.example.prayer.PrayerAlarmReceiver.ACTION_OPEN_ADHAN_OVERLAY) {
+                                            try { finish() } catch (_: Exception) {}
+                                        }
+                                    }
+                                },
+                                onNavigateToQibla = {
+                                    launchedForAdhanOverlayState.value = false
+                                    viewModel.closeAdhanOverlay()
+                                    updateLockScreenAdhanWindowFlags(false)
                                     screenStack = screenStack + QuranScreen.Qibla
                                 },
                                 onStartPrayer = {
+                                    launchedForAdhanOverlayState.value = false
                                     viewModel.closeAdhanOverlay()
+                                    updateLockScreenAdhanWindowFlags(false)
                                     screenStack = screenStack + QuranScreen.Adhkar(AdhkarCategory.AFTER_PRAYER)
                                 },
                                 onStartQuranReading = {
+                                    launchedForAdhanOverlayState.value = false
                                     val targetSurah = lastReadProgress?.surahNumber ?: 1
                                     val targetAyah = lastReadProgress?.ayahNumber ?: 1
                                     viewModel.closeAdhanOverlay()
+                                    updateLockScreenAdhanWindowFlags(false)
                                     viewModel.loadSurah(targetSurah, targetAyah)
                                     screenStack = screenStack + QuranScreen.Reader(targetSurah, targetAyah)
                                 }

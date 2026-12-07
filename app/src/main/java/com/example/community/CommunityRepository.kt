@@ -199,7 +199,15 @@ ${getAppShareLink()}
             putExtra(Intent.EXTRA_SUBJECT, "تطبيق الفرقان بلس - القرآن الكريم ومواقيت الصلاة")
             putExtra(Intent.EXTRA_TEXT, message)
         }
-        val chooser = Intent.createChooser(sendIntent, "مشاركة خير تطبيق الفرقان بلس عبر:")
-        ctx.startActivity(chooser)
+        try {
+            val chooser = Intent.createChooser(sendIntent, "مشاركة خير تطبيق الفرقان بلس عبر:").apply {
+                if (ctx !is android.app.Activity) {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+            }
+            ctx.startActivity(chooser)
+        } catch (_: Exception) {
+            Toast.makeText(ctx, "لا يوجد تطبيق متاح للمشاركة", Toast.LENGTH_SHORT).show()
+        }
     }
 }

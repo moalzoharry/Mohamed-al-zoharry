@@ -282,6 +282,32 @@ class PrayerTimesRepository(private val context: Context) {
     }
 
     companion object {
+        private data class BaselineKey(
+            val year: Int,
+            val dayOfYear: Int,
+            val latitude: Double,
+            val longitude: Double,
+            val method: CalculationMethod,
+            val timeZoneId: String,
+            val imsakOffsetMinutes: Int,
+            val perPrayerSignature: String
+        )
+
+        private data class CachedDayBaseline(
+            val key: BaselineKey,
+            val dateGregorianFormatted: String,
+            val dateHijriFormatted: String,
+            val todayRaw: Map<PrayerType, PrayerRawTime>,
+            val tomorrowRaw: Map<PrayerType, PrayerRawTime>,
+            val todayItemsBase: List<PrayerTimeItem>,
+            val timeline: List<Pair<PrayerType, Long>>,
+            val imsakRaw: PrayerRawTime?
+        )
+
+        @Volatile
+        private var cachedBaseline: CachedDayBaseline? = null
+        private val cacheLock = Any()
+
         fun buildScheduleStandalone(context: Context): PrayerSchedule {
             val prefs = context.getSharedPreferences("prayer_prefs", Context.MODE_PRIVATE)
             val name = prefs.getString("city_name", PresetCities.defaultCity.nameArabic) ?: PresetCities.defaultCity.nameArabic
@@ -310,42 +336,96 @@ class PrayerTimesRepository(private val context: Context) {
             }
             val nowCal = Calendar.getInstance(tz)
             val nowMillis = System.currentTimeMillis()
-
-            fun adjustDay(rawMap: Map<PrayerType, PrayerRawTime>): Map<PrayerType, PrayerRawTime> {
-                return rawMap.mapValues { (type, raw) ->
-                    val offsetType = if (type == PrayerType.SUNSET) PrayerType.MAGHRIB else type
-                    val offsetMin = settings.configFor(offsetType).manualOffsetMinutes
-                    PrayerTimesCalculator.applyManualOffset(raw, offsetMin, tz)
-                }
+            val imsakOffset = settings.imsakOffsetMinutes.coerceIn(5, 45)
+            val perPrayerSig = AdhanSettingsStore.configurablePrayers.joinToString("|") { p ->
+                val cfg = settings.configFor(p)
+                "${p.name}:${cfg.manualOffsetMinutes}:${cfg.alertMode.name}"
             }
 
-            val todayRaw = adjustDay(PrayerTimesCalculator.calculate(city.latitude, city.longitude, nowCal, method))
-            val tomorrowCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-            val tomorrowRaw = adjustDay(PrayerTimesCalculator.calculate(city.latitude, city.longitude, tomorrowCal, method))
-            val yesterdayCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-            val yesterdayRaw = adjustDay(PrayerTimesCalculator.calculate(city.latitude, city.longitude, yesterdayCal, method))
-
-            val orderedTypes = listOf(
-                PrayerType.FAJR,
-                PrayerType.SUNRISE,
-                PrayerType.DHUHR,
-                PrayerType.ASR,
-                PrayerType.SUNSET,
-                PrayerType.MAGHRIB,
-                PrayerType.ISHA
+            val key = BaselineKey(
+                year = nowCal.get(Calendar.YEAR),
+                dayOfYear = nowCal.get(Calendar.DAY_OF_YEAR),
+                latitude = city.latitude,
+                longitude = city.longitude,
+                method = method,
+                timeZoneId = tz.id,
+                imsakOffsetMinutes = imsakOffset,
+                perPrayerSignature = perPrayerSig
             )
 
-            val todayItems = orderedTypes.map { type ->
-                val raw = todayRaw[type] ?: PrayerRawTime(0, 0, "--:--", "--:--", "", "--:--", 0L)
-                PrayerTimeItem(
-                    type = type,
-                    timeFormatted12h = raw.formatted12h,
-                    timeFormattedLong = raw.formatted12hLong,
-                    periodArabic = raw.periodArabic,
-                    time24h = raw.formatted24h,
-                    timestampMillis = raw.timestampMillis,
-                    alertMode = settings.configFor(type).alertMode
-                )
+            val baseline = synchronized(cacheLock) {
+                val existing = cachedBaseline
+                if (existing != null && existing.key == key) {
+                    existing
+                } else {
+                    fun adjustDay(rawMap: Map<PrayerType, PrayerRawTime>): Map<PrayerType, PrayerRawTime> {
+                        return rawMap.mapValues { (type, raw) ->
+                            val offsetType = if (type == PrayerType.SUNSET) PrayerType.MAGHRIB else type
+                            val offsetMin = settings.configFor(offsetType).manualOffsetMinutes
+                            PrayerTimesCalculator.applyManualOffset(raw, offsetMin, tz)
+                        }
+                    }
+
+                    val todayRaw = adjustDay(PrayerTimesCalculator.calculate(city.latitude, city.longitude, nowCal, method))
+                    val tomorrowCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+                    val tomorrowRaw = adjustDay(PrayerTimesCalculator.calculate(city.latitude, city.longitude, tomorrowCal, method))
+                    val yesterdayCal = (nowCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+                    val yesterdayRaw = adjustDay(PrayerTimesCalculator.calculate(city.latitude, city.longitude, yesterdayCal, method))
+
+                    val orderedTypes = listOf(
+                        PrayerType.FAJR,
+                        PrayerType.SUNRISE,
+                        PrayerType.DHUHR,
+                        PrayerType.ASR,
+                        PrayerType.SUNSET,
+                        PrayerType.MAGHRIB,
+                        PrayerType.ISHA
+                    )
+
+                    val todayItemsBase = orderedTypes.map { type ->
+                        val raw = todayRaw[type] ?: PrayerRawTime(0, 0, "--:--", "--:--", "", "--:--", 0L)
+                        PrayerTimeItem(
+                            type = type,
+                            timeFormatted12h = raw.formatted12h,
+                            timeFormattedLong = raw.formatted12hLong,
+                            periodArabic = raw.periodArabic,
+                            time24h = raw.formatted24h,
+                            timestampMillis = raw.timestampMillis,
+                            alertMode = settings.configFor(type).alertMode
+                        )
+                    }
+
+                    val countdownTypes = listOf(
+                        PrayerType.FAJR,
+                        PrayerType.SUNRISE,
+                        PrayerType.DHUHR,
+                        PrayerType.ASR,
+                        PrayerType.MAGHRIB,
+                        PrayerType.ISHA
+                    )
+
+                    val timeline = mutableListOf<Pair<PrayerType, Long>>()
+                    countdownTypes.forEach { t -> yesterdayRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) } }
+                    countdownTypes.forEach { t -> todayRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) } }
+                    countdownTypes.forEach { t -> tomorrowRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) } }
+                    timeline.sortBy { it.second }
+
+                    val todayFajr = todayRaw[PrayerType.FAJR]
+                    val imsakRaw = todayFajr?.let {
+                        PrayerTimesCalculator.applyManualOffset(it, -imsakOffset, tz)
+                    }
+
+                    CachedDayBaseline(
+                        key = key,
+                        dateGregorianFormatted = PrayerTimesCalculator.formatGregorianDateArabic(nowCal),
+                        dateHijriFormatted = PrayerTimesCalculator.formatHijriDateArabic(nowCal),
+                        todayRaw = todayRaw,
+                        tomorrowRaw = tomorrowRaw,
+                        todayItemsBase = todayItemsBase,
+                        timeline = timeline,
+                        imsakRaw = imsakRaw
+                    ).also { cachedBaseline = it }
+                }
             }
 
             val countdownPrayerTypes = listOf(
@@ -357,16 +437,11 @@ class PrayerTimesRepository(private val context: Context) {
                 PrayerType.ISHA
             )
 
-            val timeline = mutableListOf<Pair<PrayerType, Long>>()
-            countdownPrayerTypes.forEach { t -> yesterdayRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) } }
-            countdownPrayerTypes.forEach { t -> todayRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) } }
-            countdownPrayerTypes.forEach { t -> tomorrowRaw[t]?.let { timeline.add(Pair(t, it.timestampMillis)) } }
-            timeline.sortBy { it.second }
-
             var prevPrayerTimestamp = nowMillis - 3600000L
             var nextPrayerItem: PrayerTimeItem? = null
             var nextPrayerTimestamp = nowMillis + 3600000L
 
+            val timeline = baseline.timeline
             for (i in timeline.indices) {
                 val (type, time) = timeline[i]
                 if (time > nowMillis) {
@@ -374,7 +449,11 @@ class PrayerTimesRepository(private val context: Context) {
                     if (i > 0) {
                         prevPrayerTimestamp = timeline[i - 1].second
                     }
-                    val rawForNext = if (time == todayRaw[type]?.timestampMillis) todayRaw[type] else tomorrowRaw[type]
+                    val rawForNext = if (time == baseline.todayRaw[type]?.timestampMillis) {
+                        baseline.todayRaw[type]
+                    } else {
+                        baseline.tomorrowRaw[type]
+                    }
                     nextPrayerItem = PrayerTimeItem(
                         type = type,
                         timeFormatted12h = rawForNext?.formatted12h ?: "",
@@ -389,7 +468,7 @@ class PrayerTimesRepository(private val context: Context) {
                 }
             }
 
-            val markedTodayItems = todayItems.map { item ->
+            val markedTodayItems = baseline.todayItemsBase.map { item ->
                 val isNext = item.type == nextPrayerItem?.type && item.timestampMillis == nextPrayerItem?.timestampMillis
                 val isCurrent = if (nextPrayerItem != null) {
                     val indexInOrdered = countdownPrayerTypes.indexOf(nextPrayerItem.type)
@@ -413,24 +492,18 @@ class PrayerTimesRepository(private val context: Context) {
             val elapsed = (nowMillis - prevPrayerTimestamp).coerceAtLeast(0L)
             val progressFraction = (elapsed.toFloat() / totalInterval.toFloat()).coerceIn(0f, 1f)
 
-            val todayFajr = todayRaw[PrayerType.FAJR]
-            val imsakOffset = settings.imsakOffsetMinutes.coerceIn(5, 45)
-            val imsakRaw = todayFajr?.let {
-                PrayerTimesCalculator.applyManualOffset(it, -imsakOffset, tz)
-            }
-
             return PrayerSchedule(
-                dateGregorianFormatted = PrayerTimesCalculator.formatGregorianDateArabic(nowCal),
-                dateHijriFormatted = PrayerTimesCalculator.formatHijriDateArabic(nowCal),
+                dateGregorianFormatted = baseline.dateGregorianFormatted,
+                dateHijriFormatted = baseline.dateHijriFormatted,
                 cityName = "${city.nameArabic}، ${city.countryArabic}",
                 items = markedTodayItems,
                 nextPrayer = nextPrayerItem,
                 remainingSeconds = remainingSeconds,
                 countdownFormatted = countdownFormatted,
                 progressFraction = progressFraction,
-                imsakTimeFormatted12h = imsakRaw?.formatted12h ?: "--:--",
-                imsakTimeFormattedLong = imsakRaw?.formatted12hLong ?: "--:--",
-                imsakTimestampMillis = imsakRaw?.timestampMillis ?: 0L,
+                imsakTimeFormatted12h = baseline.imsakRaw?.formatted12h ?: "--:--",
+                imsakTimeFormattedLong = baseline.imsakRaw?.formatted12hLong ?: "--:--",
+                imsakTimestampMillis = baseline.imsakRaw?.timestampMillis ?: 0L,
                 imsakOffsetMinutes = imsakOffset,
                 imsakMode = settings.imsakMode
             )

@@ -133,7 +133,11 @@ fun DuaaKhatmScreen(
                                 putExtra(Intent.EXTRA_TEXT, "﴿ دعاء ختم القرآن الكريم ﴾\n\n$fullDuaaText\n\nتطبيق المصحف الرقمي")
                                 type = "text/plain"
                             }
-                            context.startActivity(Intent.createChooser(sendIntent, "مشاركة دعاء ختم القرآن"))
+                            try {
+                                context.startActivity(Intent.createChooser(sendIntent, "مشاركة دعاء ختم القرآن"))
+                            } catch (_: Exception) {
+                                Toast.makeText(context, "لا يوجد تطبيق متاح للمشاركة", Toast.LENGTH_SHORT).show()
+                            }
                         }
                     ) {
                         Icon(

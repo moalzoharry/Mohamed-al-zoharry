@@ -356,7 +356,9 @@ fun TafsirCardItem(
                                 )
                                 type = "text/plain"
                             }
-                            context.startActivity(Intent.createChooser(sendIntent, "مشاركة التفسير"))
+                            try {
+                                context.startActivity(Intent.createChooser(sendIntent, "مشاركة التفسير"))
+                            } catch (_: Exception) {}
                         },
                         modifier = Modifier.size(32.dp)
                     ) {

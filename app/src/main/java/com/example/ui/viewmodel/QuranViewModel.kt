@@ -145,20 +145,29 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
 
-        // Keep lock screen persistent prayer bar updated as prayers tick
+        // Keep lock screen persistent prayer bar updated only on meaningful state change (avoids 1Hz Binder IPC)
         viewModelScope.launch {
+            var lastSignature = ""
+            var lastSyncMs = 0L
             prayerSchedule.collect { schedule ->
                 val lr = lastRead.value
                 val surahNum = lr?.surahNumber ?: 1
                 val ayahNum = lr?.ayahNumber ?: 1
                 val surahName = lr?.surahName ?: "الفاتحة"
-                com.example.prayer.LockScreenPrayerManager.update(
-                    application,
-                    schedule,
-                    surahNum,
-                    ayahNum,
-                    surahName
-                )
+                val next = schedule.nextPrayer
+                val sig = "${next?.type?.id}|${next?.timestampMillis}|${schedule.cityName}|$surahNum:$ayahNum"
+                val now = System.currentTimeMillis()
+                if (sig != lastSignature || (now - lastSyncMs) >= 300_000L) {
+                    lastSignature = sig
+                    lastSyncMs = now
+                    com.example.prayer.LockScreenPrayerManager.update(
+                        application,
+                        schedule,
+                        surahNum,
+                        ayahNum,
+                        surahName
+                    )
+                }
             }
         }
     }
@@ -582,6 +591,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playMuezzinPreview(muezzin: AdhanMuezzin) {
+        com.example.prayer.AdhanPlaybackService.stop(getApplication())
         prayerRepository.adhanPlayer.playMuezzin(muezzin, useFadeIn = false, isPreview = true)
     }
 
@@ -607,6 +617,7 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun playCustomMuezzinPreview() {
+        com.example.prayer.AdhanPlaybackService.stop(getApplication())
         val custom = customMuezzin.value
         if (custom.filePath.isNotEmpty()) {
             prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name, useFadeIn = false, isPreview = true)
@@ -614,19 +625,46 @@ class QuranViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openAdhanOverlay(prayerType: PrayerType) {
+        val app = getApplication<Application>()
+        prayerRepository.adhanPlayer.stop()
         activeAdhanOverlayPrayer.value = prayerType
         val custom = customMuezzin.value
         val adv = adhanSettings.value
-        if (custom.isEnabled && custom.filePath.isNotEmpty()) {
-            prayerRepository.adhanPlayer.playCustomAudio(custom.filePath, custom.name, useFadeIn = adv.fadeInEnabled, isPreview = false)
-        } else {
-            val resolvedMuezzin = if (prayerType == PrayerType.FAJR && adv.fajrDedicatedAdhan) {
-                AdhanMuezzin.FAJR_SPECIAL
-            } else {
-                selectedMuezzin.value
-            }
-            prayerRepository.adhanPlayer.playMuezzin(resolvedMuezzin, useFadeIn = adv.fadeInEnabled, isPreview = false)
+        val alertMode = adv.configFor(prayerType).alertMode
+        val perPrayerCustom = try {
+            com.example.prayer.CustomAdhanRepository(app).getAdhanForPrayer(prayerType)
+        } catch (_: Exception) {
+            null
         }
+        val resolvedMuezzin = when {
+            alertMode == AdhanAlertMode.TAKBEER_ONLY -> AdhanMuezzin.TAKBEER
+            prayerType == PrayerType.FAJR && adv.fajrDedicatedAdhan -> AdhanMuezzin.FAJR_SPECIAL
+            else -> selectedMuezzin.value
+        }
+        val customPath = when {
+            alertMode == AdhanAlertMode.TAKBEER_ONLY -> null
+            custom.isEnabled && custom.filePath.isNotEmpty() -> custom.filePath
+            perPrayerCustom != null -> perPrayerCustom.filePath
+            else -> null
+        }
+        val muezzinTitle = when {
+            custom.isEnabled && custom.filePath.isNotEmpty() -> custom.name
+            perPrayerCustom != null -> perPrayerCustom.title
+            else -> resolvedMuezzin.nameArabic
+        }
+        val cityName = prayerSchedule.value.cityName.ifBlank { selectedCity.value.nameArabic }
+
+        com.example.prayer.AdhanPlaybackService.start(
+            context = app,
+            prayerName = prayerType.titleArabic,
+            cityName = cityName,
+            muezzinName = muezzinTitle,
+            audioUrl = if (customPath != null) null else resolvedMuezzin.audioUrl,
+            fallbackUrls = if (customPath != null) emptyArray() else resolvedMuezzin.fallbackUrls.toTypedArray(),
+            customAudioPath = customPath,
+            muezzinId = if (customPath == null) resolvedMuezzin.id else null,
+            forceRestart = true
+        )
     }
 
     fun closeAdhanOverlay() {

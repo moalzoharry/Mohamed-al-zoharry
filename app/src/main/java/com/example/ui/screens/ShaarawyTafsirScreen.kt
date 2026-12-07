@@ -442,7 +442,11 @@ fun ShaarawyItemCard(
                                     putExtra(Intent.EXTRA_TEXT, shareMsg)
                                     type = "text/plain"
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, "مشاركة خواطر الشعراوي"))
+                                try {
+                                    context.startActivity(Intent.createChooser(sendIntent, "مشاركة خواطر الشعراوي"))
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "لا يوجد تطبيق متاح للمشاركة", Toast.LENGTH_SHORT).show()
+                                }
                             }) {
                                 Icon(imageVector = Icons.Default.Share, contentDescription = "مشاركة", tint = QuranGold)
                             }

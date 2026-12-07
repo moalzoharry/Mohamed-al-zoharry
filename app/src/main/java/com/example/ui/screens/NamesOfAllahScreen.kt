@@ -509,7 +509,11 @@ fun NameOfAllahCard(
                                     putExtra(Intent.EXTRA_TEXT, shareText)
                                     type = "text/plain"
                                 }
-                                context.startActivity(Intent.createChooser(sendIntent, "مشاركة اسم الله الحسنى"))
+                                try {
+                                    context.startActivity(Intent.createChooser(sendIntent, "مشاركة اسم الله الحسنى"))
+                                } catch (_: Exception) {
+                                    Toast.makeText(context, "لا يوجد تطبيق متاح للمشاركة", Toast.LENGTH_SHORT).show()
+                                }
                             }) {
                                 Icon(imageVector = Icons.Default.Share, contentDescription = "مشاركة", tint = QuranGold)
                             }

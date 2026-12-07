@@ -109,7 +109,8 @@ fun CustomAdhansScreen(
 
     DisposableEffect(Unit) {
         onDispose {
-            mediaPlayer?.release()
+            try { mediaPlayer?.stop() } catch (_: Exception) {}
+            try { mediaPlayer?.release() } catch (_: Exception) {}
             mediaPlayer = null
         }
     }
@@ -126,13 +127,15 @@ fun CustomAdhansScreen(
 
     fun playPreview(item: CustomAdhanItem) {
         if (playingAdhanId == item.id && isPlaying) {
-            mediaPlayer?.pause()
+            try { mediaPlayer?.pause() } catch (_: Exception) {}
             isPlaying = false
         } else if (playingAdhanId == item.id && !isPlaying && mediaPlayer != null) {
-            mediaPlayer?.start()
-            isPlaying = true
+            try {
+                mediaPlayer?.start()
+                isPlaying = true
+            } catch (_: Exception) {}
         } else {
-            mediaPlayer?.release()
+            try { mediaPlayer?.release() } catch (_: Exception) {}
             mediaPlayer = null
             try {
                 val mp = MediaPlayer().apply {
@@ -401,7 +404,9 @@ fun CustomAdhansScreen(
                                     IconButton(
                                         onClick = {
                                             if (playingAdhanId == item.id) {
-                                                mediaPlayer?.stop()
+                                                try { mediaPlayer?.stop() } catch (_: Exception) {}
+                                                try { mediaPlayer?.release() } catch (_: Exception) {}
+                                                mediaPlayer = null
                                                 isPlaying = false
                                                 playingAdhanId = null
                                             }

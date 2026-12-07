@@ -484,7 +484,9 @@ fun AyahItemCard(
                                 putExtra(Intent.EXTRA_TEXT, shareMessage)
                                 type = "text/plain"
                             }
-                            context.startActivity(Intent.createChooser(sendIntent, "مشاركة الآية الكريمة (صدقة جارية)"))
+                            try {
+                                context.startActivity(Intent.createChooser(sendIntent, "مشاركة الآية الكريمة (صدقة جارية)"))
+                            } catch (_: Exception) {}
                         },
                         modifier = Modifier
                             .size(36.dp)

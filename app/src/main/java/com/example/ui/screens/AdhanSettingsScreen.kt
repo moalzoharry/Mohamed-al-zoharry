@@ -942,8 +942,20 @@ fun AdhanSettingsScreen(
                             HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
 
                             AdhanSwitchRow(
+                                title = "عدم مقاطعة الألعاب والفيديوهات أثناء الأذان",
+                                subtitle = "عند التفعيل (موصى به): يصدح الأذان بصوت المؤذن مع إشعار لطيف دون إغلاق اللعبة أو الفيديو، وتظهر الخلفية الكاملة عند قفل الهاتف فقط",
+                                checked = advSettings.doNotInterruptActiveApps,
+                                onCheckedChange = { checked ->
+                                    viewModel.updateAdhanSettings { it.copy(doNotInterruptActiveApps = checked) }
+                                },
+                                testTag = "adhan_no_interrupt_switch"
+                            )
+
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+
+                            AdhanSwitchRow(
                                 title = "إظهار خلفيات الأذان فوق شاشة القفل",
-                                subtitle = "تضيء شاشة القفل تلقائياً بخلفية الأذان المختارة مع أزرار الصلاة وقراءة القرآن والغلق",
+                                subtitle = "تضيء شاشة القفل تلقائياً بخلفية الأذان المختارة وتُغلق فور انتهاء الأذان تلقائياً",
                                 checked = advSettings.wakeLockScreenOnAdhan,
                                 onCheckedChange = { checked ->
                                     viewModel.updateAdhanSettings { it.copy(wakeLockScreenOnAdhan = checked) }

@@ -34,8 +34,21 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
 import com.example.MainActivity
 import com.example.R
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import java.io.File
 import java.util.Locale
+
+data class AdhanServicePlaybackState(
+    val isActive: Boolean = false,
+    val isAudioStarted: Boolean = false,
+    val isPostAdhan: Boolean = false,
+    val prayerName: String = "",
+    val positionMs: Int = 0,
+    val durationMs: Int = 0,
+    val completedAtMs: Long = 0L
+)
 
 /**
  * Foreground Service dedicated to playing the Adhan cleanly without interruption:
@@ -63,6 +76,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
     private var activeSettings: AdhanAdvancedSettings = AdhanAdvancedSettings()
     private var currentPrayerName: String = "الصلاة"
     private var isPlayingPostAdhan: Boolean = false
+    private var activeAdhanStartedAtMs: Long = 0L
 
     private var flipEnabled = false
     private var sawFaceUp = false
@@ -72,6 +86,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
     private var stopVibRunnable: Runnable? = null
     private var prepareTimeoutRunnable: Runnable? = null
     private var postAdhanSafetyRunnable: Runnable? = null
+    private var progressTickRunnable: Runnable? = null
     private var resolvedUsage: Int = AudioAttributes.USAGE_ALARM
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -108,11 +123,18 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         }
 
         if (action == ACTION_TEST_POST_ADHAN_DUAA) {
+            stopPreviousPlaybackOnly()
             activeSettings = AdhanSettingsStore.load(this)
             currentPrayerName = intent.getStringExtra(EXTRA_PRAYER_NAME) ?: "الظهر"
             resolvedUsage = resolveAdhanUsage()
             isServicePlaying = true
             isPlayingPostAdhan = true
+            _playbackStateFlow.value = AdhanServicePlaybackState(
+                isActive = true,
+                isAudioStarted = false,
+                isPostAdhan = true,
+                prayerName = currentPrayerName
+            )
             acquireWakeLock()
             val notif = buildForegroundNotification(currentPrayerName, "دعاء ما بعد الأذان", "الشيخ محمد متولي الشعراوي")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -133,12 +155,34 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         val audioUrl = intent?.getStringExtra(EXTRA_AUDIO_URL)
         val fallbackUrls = intent?.getStringArrayExtra(EXTRA_FALLBACK_URLS)?.toList() ?: emptyList()
         val customAudioPath = intent?.getStringExtra(EXTRA_CUSTOM_AUDIO_PATH)
+        val forceRestart = intent?.getBooleanExtra(EXTRA_FORCE_RESTART, false) == true
 
+        val now = System.currentTimeMillis()
+        if (!forceRestart && isServicePlaying && !isPlayingPostAdhan && currentPrayerName == prayerName && (now - activeAdhanStartedAtMs) < 120_000L) {
+            return START_NOT_STICKY
+        }
+
+        stopPreviousPlaybackOnly()
         currentPrayerName = prayerName
+        activeAdhanStartedAtMs = now
         activeSettings = AdhanSettingsStore.load(this)
         resolvedUsage = resolveAdhanUsage()
         isPlayingPostAdhan = false
         isServicePlaying = true
+        _playbackStateFlow.value = AdhanServicePlaybackState(
+            isActive = true,
+            isAudioStarted = false,
+            isPostAdhan = false,
+            prayerName = prayerName
+        )
+
+        if (activeSettings.postAdhanVoiceEnabled) {
+            AdhanAudioCacheManager.prefetchCustomAsync(
+                this,
+                AdhanAudioCacheManager.CUSTOM_KEY_SHAARAWY_DUAA,
+                AdhanAudioCacheManager::buildShaarawyPostAdhanCandidates
+            )
+        }
 
         acquireWakeLock()
 
@@ -157,6 +201,25 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         startPlayback(muezzinId, audioUrl, fallbackUrls, customAudioPath)
 
         return START_NOT_STICKY
+    }
+
+    private fun stopPreviousPlaybackOnly() {
+        stopProgressTicker()
+        cancelPrepareTimeout()
+        postAdhanSafetyRunnable?.let { mainHandler.removeCallbacks(it) }
+        postAdhanSafetyRunnable = null
+        fadeRunnable?.let { mainHandler.removeCallbacks(it) }
+        fadeRunnable = null
+        stopVibration()
+        unregisterFlipDetector()
+        try { mediaPlayer?.stop() } catch (_: Exception) {}
+        try { mediaPlayer?.release() } catch (_: Exception) {}
+        mediaPlayer = null
+        try {
+            postAdhanTts?.stop()
+            postAdhanTts?.shutdown()
+        } catch (_: Exception) {}
+        postAdhanTts = null
     }
 
     private fun setupMediaSession() {
@@ -484,67 +547,99 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         }
     }
 
+    private fun startProgressTicker() {
+        stopProgressTicker()
+        val r = object : Runnable {
+            override fun run() {
+                if (!isServicePlaying) return
+                val mp = mediaPlayer
+                if (mp != null) {
+                    try {
+                        if (mp.isPlaying) {
+                            val pos = mp.currentPosition.coerceAtLeast(0)
+                            val dur = mp.duration.coerceAtLeast(0)
+                            _playbackStateFlow.value = _playbackStateFlow.value.copy(
+                                isActive = true,
+                                isAudioStarted = true,
+                                isPostAdhan = isPlayingPostAdhan,
+                                prayerName = currentPrayerName,
+                                positionMs = pos,
+                                durationMs = dur
+                            )
+                        }
+                    } catch (_: Exception) {}
+                }
+                if (isServicePlaying) {
+                    mainHandler.postDelayed(this, 350L)
+                }
+            }
+        }
+        progressTickRunnable = r
+        mainHandler.postDelayed(r, 350L)
+    }
+
+    private fun stopProgressTicker() {
+        progressTickRunnable?.let { mainHandler.removeCallbacks(it) }
+        progressTickRunnable = null
+    }
+
     private fun tryStreamCandidate(urls: List<String>, index: Int) {
         if (!isServicePlaying) return
         if (index >= urls.size) {
             playLocalFallback()
             return
         }
-        Thread {
-            val directUrl = try {
-                AdhanAudioCacheManager.resolveWorkingAudioUrl(urls[index])
-            } catch (_: Exception) {
-                null
-            }
-            mainHandler.post {
-                if (!isServicePlaying) return@post
-                if (directUrl == null) {
-                    tryStreamCandidate(urls, index + 1)
-                    return@post
-                }
-                try {
-                    try { mediaPlayer?.release() } catch (_: Exception) {}
-                    mediaPlayer = null
+        try {
+            try { mediaPlayer?.release() } catch (_: Exception) {}
+            mediaPlayer = null
 
-                    var isPrepared = false
-                    val mp = MediaPlayer().apply {
-                        setAudioAttributes(buildPlaybackAttributes())
-                        val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
-                        setDataSource(applicationContext, Uri.parse(directUrl), headers)
-                        setOnPreparedListener { player ->
-                            isPrepared = true
-                            cancelPrepareTimeout()
-                            if (!isServicePlaying) {
-                                try { player.release() } catch (_: Exception) {}
-                                return@setOnPreparedListener
-                            }
-                            applyVolumeWithOptionalFadeIn(player)
-                            player.start()
-                        }
-                        setOnCompletionListener {
-                            stopAdhanAndSelf(completedNaturally = true)
-                        }
-                        setOnErrorListener { _, _, _ ->
-                            cancelPrepareTimeout()
-                            tryStreamCandidate(urls, index + 1)
-                            true
-                        }
+            var isPrepared = false
+            val mp = MediaPlayer().apply {
+                setAudioAttributes(buildPlaybackAttributes())
+                val headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
+                setDataSource(applicationContext, Uri.parse(urls[index]), headers)
+                setOnPreparedListener { player ->
+                    isPrepared = true
+                    cancelPrepareTimeout()
+                    if (!isServicePlaying) {
+                        try { player.release() } catch (_: Exception) {}
+                        return@setOnPreparedListener
                     }
-                    mediaPlayer = mp
-                    schedulePrepareTimeout(4500L) {
-                        if (isServicePlaying && !isPrepared) {
-                            try { mp.release() } catch (_: Exception) {}
-                            if (mediaPlayer === mp) mediaPlayer = null
-                            tryStreamCandidate(urls, index + 1)
-                        }
-                    }
-                    mp.prepareAsync()
-                } catch (_: Exception) {
+                    applyVolumeWithOptionalFadeIn(player)
+                    player.start()
+                    val dur = try { player.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                    _playbackStateFlow.value = AdhanServicePlaybackState(
+                        isActive = true,
+                        isAudioStarted = true,
+                        isPostAdhan = false,
+                        prayerName = currentPrayerName,
+                        positionMs = 0,
+                        durationMs = dur
+                    )
+                    startProgressTicker()
+                }
+                setOnCompletionListener {
+                    stopAdhanAndSelf(completedNaturally = true)
+                }
+                setOnErrorListener { _, _, _ ->
                     cancelPrepareTimeout()
                     tryStreamCandidate(urls, index + 1)
+                    true
                 }
             }
-        }.start()
+            mediaPlayer = mp
+            schedulePrepareTimeout(4500L) {
+                if (isServicePlaying && !isPrepared) {
+                    try { mp.release() } catch (_: Exception) {}
+                    if (mediaPlayer === mp) mediaPlayer = null
+                    tryStreamCandidate(urls, index + 1)
+                }
+            }
+            mp.prepareAsync()
+        } catch (_: Exception) {
+            cancelPrepareTimeout()
+            tryStreamCandidate(urls, index + 1)
+        }
     }
 
     private fun playUri(uri: Uri) {
@@ -555,6 +650,16 @@ class AdhanPlaybackService : Service(), SensorEventListener {
                 setOnPreparedListener { player ->
                     applyVolumeWithOptionalFadeIn(player)
                     player.start()
+                    val dur = try { player.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                    _playbackStateFlow.value = AdhanServicePlaybackState(
+                        isActive = true,
+                        isAudioStarted = true,
+                        isPostAdhan = false,
+                        prayerName = currentPrayerName,
+                        positionMs = 0,
+                        durationMs = dur
+                    )
+                    startProgressTicker()
                 }
                 setOnCompletionListener {
                     stopAdhanAndSelf(completedNaturally = true)
@@ -585,6 +690,16 @@ class AdhanPlaybackService : Service(), SensorEventListener {
                 setOnPreparedListener { player ->
                     applyVolumeWithOptionalFadeIn(player)
                     player.start()
+                    val dur = try { player.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                    _playbackStateFlow.value = AdhanServicePlaybackState(
+                        isActive = true,
+                        isAudioStarted = true,
+                        isPostAdhan = false,
+                        prayerName = currentPrayerName,
+                        positionMs = 0,
+                        durationMs = dur
+                    )
+                    startProgressTicker()
                 }
                 setOnCompletionListener {
                     stopAdhanAndSelf(completedNaturally = true)
@@ -609,6 +724,16 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         if (!isServicePlaying) return
         stopVibration()
         cancelPrepareTimeout()
+        stopProgressTicker()
+
+        _playbackStateFlow.value = _playbackStateFlow.value.copy(
+            isActive = true,
+            isAudioStarted = true,
+            isPostAdhan = true,
+            prayerName = currentPrayerName,
+            positionMs = 0,
+            durationMs = 0
+        )
 
         val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         try {
@@ -618,20 +743,23 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             )
         } catch (_: Exception) {}
 
+        postAdhanSafetyRunnable?.let { mainHandler.removeCallbacks(it) }
         val safetyRunnable = Runnable {
             if (isPlayingPostAdhan && isServicePlaying) {
                 stopAdhanAndSelf(completedNaturally = false)
             }
         }
         postAdhanSafetyRunnable = safetyRunnable
-        mainHandler.postDelayed(safetyRunnable, 32_000L)
+        mainHandler.postDelayed(safetyRunnable, 120_000L)
 
         val cachedShaarawy = AdhanAudioCacheManager.getCustomCachedFileIfValid(
             this,
             AdhanAudioCacheManager.CUSTOM_KEY_SHAARAWY_DUAA
         )
         if (cachedShaarawy != null) {
-            playPostAdhanAudioSource(Uri.fromFile(cachedShaarawy), headers = null)
+            playPostAdhanAudioSource(Uri.fromFile(cachedShaarawy), headers = null) {
+                speakPostAdhanTtsFallback()
+            }
             return
         }
 
@@ -642,19 +770,15 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         )
 
         Thread {
-            val resolvedUrl = try {
-                val candidates = AdhanAudioCacheManager.buildShaarawyPostAdhanCandidates()
-                candidates.firstNotNullOfOrNull { AdhanAudioCacheManager.resolveWorkingAudioUrl(it) }
+            val candidates = try {
+                AdhanAudioCacheManager.buildShaarawyPostAdhanCandidates()
             } catch (_: Exception) {
-                null
+                emptyList()
             }
             mainHandler.post {
                 if (!isServicePlaying || !isPlayingPostAdhan) return@post
-                if (resolvedUrl != null) {
-                    playPostAdhanAudioSource(
-                        Uri.parse(resolvedUrl),
-                        headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
-                    )
+                if (candidates.isNotEmpty()) {
+                    tryStreamPostAdhanCandidates(candidates, 0)
                 } else {
                     speakPostAdhanTtsFallback()
                 }
@@ -662,7 +786,25 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         }.start()
     }
 
-    private fun playPostAdhanAudioSource(uri: Uri, headers: Map<String, String>?) {
+    private fun tryStreamPostAdhanCandidates(urls: List<String>, index: Int) {
+        if (!isServicePlaying || !isPlayingPostAdhan) return
+        if (index >= urls.size || index >= 4) {
+            speakPostAdhanTtsFallback()
+            return
+        }
+        playPostAdhanAudioSource(
+            uri = Uri.parse(urls[index]),
+            headers = mapOf("User-Agent" to "Mozilla/5.0 (Android; Mobile)")
+        ) {
+            tryStreamPostAdhanCandidates(urls, index + 1)
+        }
+    }
+
+    private fun playPostAdhanAudioSource(
+        uri: Uri,
+        headers: Map<String, String>?,
+        onSourceFailed: () -> Unit
+    ) {
         try {
             try { mediaPlayer?.release() } catch (_: Exception) {}
             mediaPlayer = null
@@ -678,40 +820,56 @@ class AdhanPlaybackService : Service(), SensorEventListener {
                 setOnPreparedListener { player ->
                     isPrepared = true
                     cancelPrepareTimeout()
-                    if (!isServicePlaying) {
+                    if (!isServicePlaying || !isPlayingPostAdhan) {
                         try { player.release() } catch (_: Exception) {}
                         return@setOnPreparedListener
                     }
                     val v = (activeSettings.volumePercent / 100f).coerceIn(0f, 1f)
                     try { player.setVolume(v, v) } catch (_: Exception) {}
                     player.start()
+                    val dur = try { player.duration.coerceAtLeast(0) } catch (_: Exception) { 0 }
+                    _playbackStateFlow.value = AdhanServicePlaybackState(
+                        isActive = true,
+                        isAudioStarted = true,
+                        isPostAdhan = true,
+                        prayerName = currentPrayerName,
+                        positionMs = 0,
+                        durationMs = dur
+                    )
+                    startProgressTicker()
                 }
                 setOnCompletionListener {
                     stopAdhanAndSelf(completedNaturally = false)
                 }
                 setOnErrorListener { _, _, _ ->
                     cancelPrepareTimeout()
-                    speakPostAdhanTtsFallback()
+                    onSourceFailed()
                     true
                 }
             }
             mediaPlayer = mp
             schedulePrepareTimeout(4500L) {
-                if (isServicePlaying && !isPrepared) {
+                if (isServicePlaying && isPlayingPostAdhan && !isPrepared) {
                     try { mp.release() } catch (_: Exception) {}
                     if (mediaPlayer === mp) mediaPlayer = null
-                    speakPostAdhanTtsFallback()
+                    onSourceFailed()
                 }
             }
             mp.prepareAsync()
         } catch (_: Exception) {
-            speakPostAdhanTtsFallback()
+            onSourceFailed()
         }
     }
 
     private fun speakPostAdhanTtsFallback() {
-        if (!isServicePlaying) return
+        if (!isServicePlaying || !isPlayingPostAdhan) return
         val fullDuaa = "اللَّهُمَّ رَبَّ هَذِهِ الدَّعْوَةِ التَّامَّةِ، وَالصَّلَاةِ الْقَائِمَةِ، آتِ سَيِّدَنَا مُحَمَّدًا الْوَسِيلَةَ وَالْفَضِيلَةَ، وَابْعَثْهُ مَقَامًا مَحْمُودًا الَّذِي وَعَدْتَهُ"
+        _playbackStateFlow.value = _playbackStateFlow.value.copy(
+            isActive = true,
+            isAudioStarted = true,
+            isPostAdhan = true,
+            prayerName = currentPrayerName
+        )
         try {
             postAdhanTts?.stop()
             postAdhanTts?.shutdown()
@@ -820,8 +978,15 @@ class AdhanPlaybackService : Service(), SensorEventListener {
     }
 
     private fun stopAdhanAndSelf(completedNaturally: Boolean = false) {
-        if (completedNaturally && !isPlayingPostAdhan && activeSettings.autoPostAdhanDuaa && activeSettings.postAdhanVoiceEnabled) {
+        if (completedNaturally && !isPlayingPostAdhan && activeSettings.postAdhanVoiceEnabled) {
             isPlayingPostAdhan = true
+            _playbackStateFlow.value = _playbackStateFlow.value.copy(
+                isActive = true,
+                isAudioStarted = true,
+                isPostAdhan = true,
+                positionMs = 0,
+                durationMs = 0
+            )
             try { mediaPlayer?.stop() } catch (_: Exception) {}
             try { mediaPlayer?.release() } catch (_: Exception) {}
             mediaPlayer = null
@@ -832,6 +997,16 @@ class AdhanPlaybackService : Service(), SensorEventListener {
 
         isPlayingPostAdhan = false
         isServicePlaying = false
+        stopProgressTicker()
+        _playbackStateFlow.value = AdhanServicePlaybackState(
+            isActive = false,
+            isAudioStarted = false,
+            isPostAdhan = false,
+            prayerName = currentPrayerName,
+            positionMs = 0,
+            durationMs = 0,
+            completedAtMs = System.currentTimeMillis()
+        )
         cancelPrepareTimeout()
         postAdhanSafetyRunnable?.let { mainHandler.removeCallbacks(it) }
         postAdhanSafetyRunnable = null
@@ -875,6 +1050,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "خدمة تشغيل الأذان الصوتي ومواقيت الصلاة"
+                setSound(null, null)
                 enableVibration(false) // Service manages vibration duration directly
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PUBLIC
             }
@@ -927,6 +1103,8 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             )
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setSilent(true)
+            .setOnlyAlertOnce(true)
             .setOngoing(true)
             .setContentIntent(openPendingIntent)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "✕ إيقاف", stopPendingIntent)
@@ -941,7 +1119,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
     }
 
     companion object {
-        const val CHANNEL_ID = "prayer_adhan_playback_v2"
+        const val CHANNEL_ID = "prayer_adhan_playback_v3"
         const val NOTIFICATION_ID = 9001
 
         const val ACTION_START_ADHAN = "com.example.prayer.ACTION_START_ADHAN"
@@ -957,6 +1135,10 @@ class AdhanPlaybackService : Service(), SensorEventListener {
         const val EXTRA_FALLBACK_URLS = "extra_fallback_urls"
         const val EXTRA_CUSTOM_AUDIO_PATH = "extra_custom_audio_path"
         const val EXTRA_VOLUME_PERCENT = "extra_volume_percent"
+        const val EXTRA_FORCE_RESTART = "extra_force_restart"
+
+        private val _playbackStateFlow = MutableStateFlow(AdhanServicePlaybackState())
+        val playbackStateFlow: StateFlow<AdhanServicePlaybackState> = _playbackStateFlow.asStateFlow()
 
         @Volatile
         var isServicePlaying: Boolean = false
@@ -970,7 +1152,8 @@ class AdhanPlaybackService : Service(), SensorEventListener {
             audioUrl: String?,
             fallbackUrls: Array<String> = emptyArray(),
             customAudioPath: String? = null,
-            muezzinId: String? = null
+            muezzinId: String? = null,
+            forceRestart: Boolean = false
         ) {
             val intent = Intent(context, AdhanPlaybackService::class.java).apply {
                 action = ACTION_START_ADHAN
@@ -981,6 +1164,7 @@ class AdhanPlaybackService : Service(), SensorEventListener {
                 putExtra(EXTRA_AUDIO_URL, audioUrl)
                 putExtra(EXTRA_FALLBACK_URLS, fallbackUrls)
                 putExtra(EXTRA_CUSTOM_AUDIO_PATH, customAudioPath)
+                putExtra(EXTRA_FORCE_RESTART, forceRestart)
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 context.startForegroundService(intent)

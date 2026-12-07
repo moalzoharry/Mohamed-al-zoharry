@@ -75,8 +75,8 @@ fun SplashScreen(
     onSplashFinished: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val scaleAnim = remember { Animatable(0.90f) }
-    val alphaAnim = remember { Animatable(0f) }
+    val scaleAnim = remember { Animatable(0.96f) }
+    val alphaAnim = remember { Animatable(0.92f) }
 
     val infiniteTransition = rememberInfiniteTransition(label = "splash_glow")
     val glowIntensity by infiniteTransition.animateFloat(
@@ -95,9 +95,9 @@ fun SplashScreen(
     val mutedGoldCaption = Color(0xFFE5C97B)
 
     LaunchedEffect(Unit) {
-        alphaAnim.animateTo(1f, animationSpec = tween(750))
-        scaleAnim.animateTo(1f, animationSpec = tween(750, easing = FastOutSlowInEasing))
-        delay(2900)
+        alphaAnim.animateTo(1f, animationSpec = tween(420))
+        scaleAnim.animateTo(1f, animationSpec = tween(420, easing = FastOutSlowInEasing))
+        delay(2600)
         onSplashFinished()
     }
 
